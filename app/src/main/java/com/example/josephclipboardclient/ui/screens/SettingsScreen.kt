@@ -67,6 +67,7 @@ fun SettingsScreen(
     onPrivacyPolicy: () -> Unit,
     onOpenSourceLicences: () -> Unit,
     onConnectionDiagnosis: () -> Unit,
+    onOpenPairing: () -> Unit,
 ) {
     val colors = AppThemeTokens.colors
     val dimens = AppThemeTokens.dimens
@@ -136,6 +137,15 @@ fun SettingsScreen(
             // ===================== DEVICE =====================
             SectionLabel(stringResource(R.string.settings_section_device), colors, dimens)
 
+            SettingButtonRow(
+                label = stringResource(R.string.nav_pairing),
+                buttonText = stringResource(R.string.action_open),
+                buttonBackground = colors.card,
+                buttonTextColor = colors.textPrimary,
+                colors = colors,
+                dimens = dimens,
+                onClick = onOpenPairing,
+            )
             SettingSwitchRow(
                 label = stringResource(R.string.settings_hotspot_label),
                 checked = hotspotAutoConnect,

@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -139,7 +141,7 @@ class MainActivity : AppCompatActivity() {
         bottomNavView.visibility = View.VISIBLE
         anchorFabTo(R.id.bottom_nav_view)
         fragmentMap[R.id.nav_send_files] = FileTransferFragment()
-        fragmentMap[R.id.nav_system_status] = SystemStatusFragment()
+        fragmentMap[R.id.nav_settings] = SettingsFragment()
         fragmentMap[R.id.nav_history] = HistoryFragment()
         fragmentMap[R.id.nav_receive] = ReceiveFragment()
 
@@ -219,6 +221,7 @@ class MainActivity : AppCompatActivity() {
             override fun onStateChanged(bottomSheet: View, newState: Int) {
                 if (newState == BottomSheetBehavior.STATE_HIDDEN) {
                     scrim.visibility = View.GONE
+                    setMenuBackdropBlur(0f)
                     menuBackGuard.isEnabled = false
                 } else {
                     // Cover the screen the moment the sheet leaves HIDDEN (settling/dragging/expanded),
@@ -227,6 +230,9 @@ class MainActivity : AppCompatActivity() {
                     // before the fade begins — it's caught by the scrim, which closes the menu and consumes
                     // the event (misclick guard).
                     scrim.visibility = View.VISIBLE
+                    if (newState == BottomSheetBehavior.STATE_EXPANDED) {
+                        setMenuBackdropBlur(1f)
+                    }
                     // While the forced tour is running, leave the guard off so back is owned solely by
                     // tourBackGuard (the tour's own step 7 expands this sheet and must not let back
                     // collapse it out from under the spotlight).
@@ -237,8 +243,10 @@ class MainActivity : AppCompatActivity() {
                 if (slideOffset > 0) {
                     scrim.visibility = View.VISIBLE
                     scrim.alpha = slideOffset
+                    setMenuBackdropBlur(slideOffset)
                 } else {
                     scrim.alpha = 0f
+                    setMenuBackdropBlur(0f)
                 }
             }
         })
@@ -265,7 +273,7 @@ class MainActivity : AppCompatActivity() {
         val btnPowerOff = bottomSheetView.findViewById<View>(R.id.btn_menu_power_off)
 
         btnSettings.setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
+            bottomNavView.selectedItemId = R.id.nav_settings
             behavior.state = BottomSheetBehavior.STATE_HIDDEN
         }
         btnWindows.setOnClickListener {
@@ -409,6 +417,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Blurs the shell behind the power menu (API 31+; older devices keep the plain scrim). */
+    private fun setMenuBackdropBlur(fraction: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val radius = 24f * resources.displayMetrics.density * fraction.coerceIn(0f, 1f)
+        val effect = if (radius < 0.5f) null
+            else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+        listOf(findViewById<View>(R.id.nav_host_fragment), bottomNavView, fabMenu)
+            .forEach { it.setRenderEffect(effect) }
+    }
+
     // THE FIX: This is called when a share intent is received while the app is already running.
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
@@ -501,13 +519,9 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    /**
-     * Jumps to the Pairing (System Status) tab — used by the Send-to-Devices empty state.
-     * Goes through the bottom nav so the selection listener runs the normal switch path
-     * (which also hides the Send-to-Devices overlay until the user returns to the Send tab).
-     */
+    /** Opens the Pairing screen (its own activity since the Pairing tab became Settings). */
     fun openPairingTab() {
-        bottomNavView.selectedItemId = R.id.nav_system_status
+        startActivity(Intent(this, PairingHostActivity::class.java))
     }
 
     private fun switchFragment(itemId: Int) {
@@ -620,7 +634,7 @@ class MainActivity : AppCompatActivity() {
         anchorFabTo(R.id.bottom_nav_view)
         installProNav()
         fragmentMap[R.id.nav_send_files] = FileTransferFragment()
-        fragmentMap[R.id.nav_system_status] = SystemStatusFragment()
+        fragmentMap[R.id.nav_settings] = SettingsFragment()
         fragmentMap[R.id.nav_history] = HistoryFragment()
         fragmentMap[R.id.nav_receive] = ReceiveFragment()
         val tx = supportFragmentManager.beginTransaction()
@@ -695,7 +709,7 @@ class MainActivity : AppCompatActivity() {
     private data class TourSpec(val navId: Int, val textRes: Int, val kind: StepKind = StepKind.NAV_ITEM)
     private val tourSteps: List<TourSpec> by lazy {
         listOf(
-            TourSpec(R.id.nav_system_status, R.string.tour_pairing),
+            TourSpec(R.id.nav_settings,      R.string.tour_pairing),
             TourSpec(R.id.nav_history,        R.string.tour_clipboard),
             TourSpec(R.id.nav_send_files,     R.string.tour_send_lan),
             TourSpec(R.id.nav_send_files,     R.string.tour_send_qr),

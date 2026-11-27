@@ -106,6 +106,7 @@ class SettingsFragment : Fragment() {
                         onPrivacyPolicy = { showPrivacyPolicyDialog() },
                         onOpenSourceLicences = { showOssLicencesDialog() },
                         onConnectionDiagnosis = { startActivity(Intent(requireContext(), DiagnosticsActivity::class.java)) },
+                        onOpenPairing = { startActivity(Intent(requireContext(), PairingHostActivity::class.java)) },
                     )
                 }
             }
@@ -235,6 +236,16 @@ class SettingsFragment : Fragment() {
             }
         }
         syncHotspotState()
+    }
+
+    override fun onHiddenChanged(hidden: Boolean) {
+        super.onHiddenChanged(hidden)
+        if (!hidden && isAdded) {
+            acceptClipboardState.value = ClipboardService.isSyncEnabled
+            discoverableState.value = SecurityVault.isDiscoverable(requireContext())
+            screenshotPromptState.value = isScreenshotPromptOn()
+            syncHotspotState()
+        }
     }
 
     // ==================== Language ====================

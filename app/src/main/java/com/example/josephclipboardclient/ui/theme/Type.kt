@@ -7,20 +7,27 @@ import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.EntropicSoftwareLab.ClipboardShare.R
 
 /*
  * Type system, mirrored on the Windows client (theme/Type.kt):
- *  - Voice: the platform serif (FontFamily.Serif) on every slot. It resolves to the device's own
- *    serif on Android and through DirectWrite on Windows, so the shared decision is the serif
- *    voice, not identical glyphs. Nothing about it is bundled.
+ *  - Voice: EB Garamond (OFL-1.1), bundled as a variable font in res/font, on every text slot.
+ *    Windows still uses the platform serif.
  *  - Numerals: IBM Plex Sans, bundled as a variable font in res/font and merged into numeric/data
  *    text via [TabularFigures] (tnum) so live values don't reflow as digits change width. The
  *    View-layer styles (res/values/styles.xml) also use Plex for their content text.
  * Geist and Inter were dropped when the ramp moved to serif; neither ships any more.
  */
+val Garamond = FontFamily(
+    Font(R.font.eb_garamond_variable, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+    Font(R.font.eb_garamond_variable, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+    Font(R.font.eb_garamond_variable, FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+    Font(R.font.eb_garamond_variable, FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
+)
+
 val PlexSans = FontFamily(
     Font(R.font.ibm_plex_sans_variable, FontWeight.Normal),
     Font(R.font.ibm_plex_sans_variable, FontWeight.Medium),
@@ -36,21 +43,21 @@ val PlexSans = FontFamily(
  */
 private val Base = Typography()
 val AppTypography = Base.copy(
-    displayLarge = Base.displayLarge.copy(fontFamily = FontFamily.Serif),
-    displayMedium = Base.displayMedium.copy(fontFamily = FontFamily.Serif),
-    displaySmall = Base.displaySmall.copy(fontFamily = FontFamily.Serif),
-    headlineLarge = Base.headlineLarge.copy(fontFamily = FontFamily.Serif),
-    headlineMedium = Base.headlineMedium.copy(fontFamily = FontFamily.Serif),
-    headlineSmall = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 24.sp), // App.Headline
-    titleLarge = Base.titleLarge.copy(fontFamily = FontFamily.Serif),
-    titleMedium = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 18.sp),   // App.Title
-    titleSmall = Base.titleSmall.copy(fontFamily = FontFamily.Serif),
-    bodyLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 15.sp),   // App.Body
-    bodyMedium = Base.bodyMedium.copy(fontFamily = FontFamily.Serif),
-    bodySmall = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 12.sp),   // App.Caption
-    labelLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 14.sp),     // App.Label
-    labelMedium = Base.labelMedium.copy(fontFamily = FontFamily.Serif),
-    labelSmall = Base.labelSmall.copy(fontFamily = FontFamily.Serif),
+    displayLarge = Base.displayLarge.copy(fontFamily = Garamond),
+    displayMedium = Base.displayMedium.copy(fontFamily = Garamond),
+    displaySmall = Base.displaySmall.copy(fontFamily = Garamond),
+    headlineLarge = Base.headlineLarge.copy(fontFamily = Garamond),
+    headlineMedium = Base.headlineMedium.copy(fontFamily = Garamond),
+    headlineSmall = TextStyle(fontFamily = Garamond, fontWeight = FontWeight.Medium, fontSize = 24.sp), // App.Headline
+    titleLarge = Base.titleLarge.copy(fontFamily = Garamond),
+    titleMedium = TextStyle(fontFamily = Garamond, fontWeight = FontWeight.Medium, fontSize = 18.sp),   // App.Title
+    titleSmall = Base.titleSmall.copy(fontFamily = Garamond),
+    bodyLarge = TextStyle(fontFamily = Garamond, fontWeight = FontWeight.Normal, fontSize = 15.sp),   // App.Body
+    bodyMedium = Base.bodyMedium.copy(fontFamily = Garamond),
+    bodySmall = TextStyle(fontFamily = Garamond, fontWeight = FontWeight.Normal, fontSize = 12.sp),   // App.Caption
+    labelLarge = TextStyle(fontFamily = Garamond, fontWeight = FontWeight.Medium, fontSize = 14.sp),     // App.Label
+    labelMedium = Base.labelMedium.copy(fontFamily = Garamond),
+    labelSmall = Base.labelSmall.copy(fontFamily = Garamond),
 )
 
 /**

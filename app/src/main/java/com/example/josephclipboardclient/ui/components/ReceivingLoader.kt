@@ -31,8 +31,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.Garamond
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.text.font.FontFamily
 
 @Composable
 fun ReceivingLoader(
@@ -198,7 +198,7 @@ fun ReceivingLoader(
                     text = char.toString(),
                     color = AppThemeTokens.colors.textPrimary,
                     fontWeight = FontWeight.SemiBold, // Reduced thickness
-                    fontFamily = FontFamily.Serif,
+                    fontFamily = Garamond,
                     letterSpacing = (-2.5).sp, // Gap heavily reduced
                     style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier

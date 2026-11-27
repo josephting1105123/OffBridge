@@ -23,8 +23,8 @@
         android:title="@string/nav_clipboard" />
 
     <item
-        android:id="@+id/nav_system_status"
-        android:icon="@drawable/ic_link"
-        android:title="@string/nav_pairing" />
+        android:id="@+id/nav_settings"
+        android:icon="@drawable/ic_hdr_settings"
+        android:title="@string/settings_title" />
 
 </menu>

@@ -221,14 +221,14 @@
             android:id="@+id/toggle_design_mode"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:layout_height="100dp"
+            android:layout_height="56dp"
             android:layout_marginEnd="@dimen/space_md" />
 
         <androidx.compose.ui.platform.ComposeView
             android:id="@+id/toggle_theme_mode"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:layout_height="100dp" />
+            android:layout_height="56dp" />
     </LinearLayout>
 
 </LinearLayout>

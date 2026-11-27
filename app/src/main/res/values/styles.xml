@@ -7,34 +7,34 @@
     <style name="TextAppearance.App.Headline" parent="TextAppearance.Material3.HeadlineSmall">
         <item name="android:textSize">24sp</item>
         <item name="android:textStyle">bold</item>        <item name="android:textColor">?attr/appTextPrimaryColor</item>
-        <item name="android:fontFamily">@font/ibm_plex_sans_variable</item>
-        <item name="fontFamily">@font/ibm_plex_sans_variable</item>
+        <item name="android:fontFamily">@font/eb_garamond_variable</item>
+        <item name="fontFamily">@font/eb_garamond_variable</item>
     </style>
 
     <style name="TextAppearance.App.Title" parent="TextAppearance.Material3.TitleMedium">
         <item name="android:textSize">18sp</item>
         <item name="android:textStyle">bold</item>        <item name="android:textColor">?attr/appTextPrimaryColor</item>
-        <item name="android:fontFamily">@font/ibm_plex_sans_variable</item>
-        <item name="fontFamily">@font/ibm_plex_sans_variable</item>
+        <item name="android:fontFamily">@font/eb_garamond_variable</item>
+        <item name="fontFamily">@font/eb_garamond_variable</item>
     </style>
 
     <style name="TextAppearance.App.Body" parent="TextAppearance.Material3.BodyLarge">
         <item name="android:textSize">15sp</item>        <item name="android:textColor">?attr/appTextPrimaryColor</item>
-        <item name="android:fontFamily">@font/ibm_plex_sans_variable</item>
-        <item name="fontFamily">@font/ibm_plex_sans_variable</item>
+        <item name="android:fontFamily">@font/eb_garamond_variable</item>
+        <item name="fontFamily">@font/eb_garamond_variable</item>
     </style>
 
-    <!-- Controls use the platform serif, matching the Compose label* slots; content styles use Plex. -->
+    <!-- Controls and content styles use EB Garamond for text, matching the Compose slots. -->
     <style name="TextAppearance.App.Label" parent="TextAppearance.Material3.LabelLarge">
         <item name="android:textSize">14sp</item>        <item name="android:textColor">?attr/appTextSecondaryColor</item>
-        <item name="android:fontFamily">serif</item>
-        <item name="fontFamily">serif</item>
+        <item name="android:fontFamily">@font/eb_garamond_variable</item>
+        <item name="fontFamily">@font/eb_garamond_variable</item>
     </style>
 
     <style name="TextAppearance.App.Caption" parent="TextAppearance.Material3.BodySmall">
         <item name="android:textSize">12sp</item>        <item name="android:textColor">?attr/appTextSecondaryColor</item>
-        <item name="android:fontFamily">@font/ibm_plex_sans_variable</item>
-        <item name="fontFamily">@font/ibm_plex_sans_variable</item>
+        <item name="android:fontFamily">@font/eb_garamond_variable</item>
+        <item name="fontFamily">@font/eb_garamond_variable</item>
     </style>
 
     <!-- Shared "How to use" pill so the button is identical (size + position) across all interfaces. -->
@@ -46,7 +46,7 @@
         <item name="android:text">@string/action_how_to_use</item>
         <item name="android:textSize">14sp</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:fontFamily">serif</item>
+        <item name="android:fontFamily">@font/eb_garamond_variable</item>
         <item name="android:textColor">?attr/appGreenText</item>
         <item name="android:drawableStart">@drawable/ic_help_outline</item>
         <item name="android:drawablePadding">@dimen/space_xs</item>

@@ -142,6 +142,7 @@
         <activity android:name=".offgrid.OffGridSendActivity" android:exported="false" />
         <activity android:name=".offgrid.NfcTapGuideActivity" android:exported="false" />
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".PairingHostActivity" android:exported="false" />
         <activity android:name=".DiagnosticsActivity" android:exported="false" />
 
         <service
