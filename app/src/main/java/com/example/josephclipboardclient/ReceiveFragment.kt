@@ -63,7 +63,6 @@ class ReceiveFragment : Fragment() {
                         onOpenCamera = ::launchScanner,
                         onNfcReceive = ::onNfcReceive,
                         showTutorial = showTutorialState.value,
-                        onShowTutorial = { showTutorialState.value = true },
                         onTutorialDismiss = { showTutorialState.value = false },
                     )
                     }

@@ -52,8 +52,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -65,7 +63,6 @@ import com.EntropicSoftwareLab.ClipboardShare.ImageThumbnails
 import com.EntropicSoftwareLab.ClipboardShare.R
 import com.EntropicSoftwareLab.ClipboardShare.TransferItem
 import com.EntropicSoftwareLab.ClipboardShare.sendvia.SendViaOverlay
-import com.EntropicSoftwareLab.ClipboardShare.ui.components.HowToUseChip
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.SkeletonBox
 import com.EntropicSoftwareLab.ClipboardShare.ui.formatTotalSize
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
@@ -83,7 +80,6 @@ import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.tutorialAnchor
 import android.content.Context
 import android.provider.OpenableColumns
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.ui.geometry.Rect
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -118,9 +114,6 @@ fun FileTransferScreen(
     onSelectAll: () -> Unit,
     onDeleteSelected: () -> Unit,
     onSend: () -> Unit,
-    onHowToUse: () -> Unit,
-    /** Window bounds of the "How to use" chip — the forced first-launch tour spotlights it. */
-    onHowToUseChipBounds: (Rect) -> Unit = {},
     onTransferHistory: () -> Unit,
     showTutorial: Boolean,
     onTutorialDismiss: () -> Unit,
@@ -129,6 +122,7 @@ fun FileTransferScreen(
     nfcUnavailable: Boolean,
     onSendViaChoose: (String) -> Unit,
     onSendViaDismiss: () -> Unit,
+    headerAction: (@Composable () -> Unit)? = null,
 ) {
     val colors = AppThemeTokens.colors
     val dimens = AppThemeTokens.dimens
@@ -140,7 +134,7 @@ fun FileTransferScreen(
 
     Box(modifier = Modifier.fillMaxSize().background(colors.background)) {
         Column(modifier = Modifier.fillMaxSize().backdropSource(backdrop)) {
-            // Pinned header — send icon + title + how-to-use chip + transfer-history button.
+            // Pinned header — send icon + title + optional header action + transfer-history button.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -163,11 +157,10 @@ fun FileTransferScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     color = colors.textPrimary,
                     modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                HowToUseChip(
-                    onClick = onHowToUse,
-                    modifier = Modifier.onGloballyPositioned { onHowToUseChipBounds(it.boundsInWindow()) },
-                )
+                headerAction?.invoke()
                 Spacer(Modifier.width(dimens.spaceSm))
                 Box(
                     modifier = Modifier

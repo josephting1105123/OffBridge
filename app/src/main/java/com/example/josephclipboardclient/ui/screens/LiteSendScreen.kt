@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,7 +43,7 @@ fun LiteSendScreen(
     totalSizeBytes: Long,
     onSelectFile: () -> Unit,
     onSelectMedia: () -> Unit,
-    onSelectText: () -> Unit,
+    onSelectFolder: () -> Unit,
     onRemoveFile: (Int) -> Unit,
     onMoveFile: (Int, Int) -> Unit,
     onPreviewFile: (TransferItem) -> Unit,
@@ -58,7 +59,9 @@ fun LiteSendScreen(
     onSendToDevice: (String) -> Unit,
     onPairDevice: (ip: String, name: String) -> Unit,
     onGoToPairing: () -> Unit,
-    onSendViaQr: () -> Unit
+    onSendViaQr: () -> Unit,
+    headerAction: (@Composable () -> Unit)? = null,
+    onTransferHistory: (() -> Unit)? = null
 ) {
     val colors = AppThemeTokens.colors
     val dimens = AppThemeTokens.dimens
@@ -93,29 +96,51 @@ fun LiteSendScreen(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                val qrEnabled = selectedFiles.isNotEmpty() && sendingIp == null
-                val qrContentColor = if (qrEnabled) colors.textPrimary else colors.textSecondary
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(dimens.radiusLg))
-                        .background(colors.card)
-                        .clickable(enabled = qrEnabled) { onSendViaQr() }
-                        .padding(horizontal = dimens.spaceMd, vertical = dimens.spaceSm),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_qr_frame),
-                        contentDescription = null,
-                        tint = qrContentColor,
-                        modifier = Modifier.size(dimens.iconMd)
-                    )
+                if (headerAction != null) {
+                    headerAction()
+                } else {
+                    val qrEnabled = selectedFiles.isNotEmpty() && sendingIp == null
+                    val qrContentColor = if (qrEnabled) colors.textPrimary else colors.textSecondary
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(dimens.radiusLg))
+                            .background(colors.card)
+                            .clickable(enabled = qrEnabled) { onSendViaQr() }
+                            .padding(horizontal = dimens.spaceMd, vertical = dimens.spaceSm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_qr_frame),
+                            contentDescription = null,
+                            tint = qrContentColor,
+                            modifier = Modifier.size(dimens.iconMd)
+                        )
+                        Spacer(Modifier.width(dimens.spaceSm))
+                        Text(
+                            stringResource(R.string.offgrid_send_title_qr),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = qrContentColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (onTransferHistory != null) {
                     Spacer(Modifier.width(dimens.spaceSm))
-                    Text(
-                        stringResource(R.string.offgrid_send_title_qr),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = qrContentColor,
-                        maxLines = 1
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(dimens.touchTarget)
+                            .clip(RoundedCornerShape(dimens.radiusMd))
+                            .clickable { onTransferHistory() }
+                            .padding(dimens.spaceSm),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_transfer_history),
+                            contentDescription = stringResource(R.string.send_files_title),
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(dimens.iconMd),
+                        )
+                    }
                 }
             }
 
@@ -125,7 +150,7 @@ fun LiteSendScreen(
             ) {
                 TypeButton(R.drawable.ic_file, stringResource(R.string.type_file), onSelectFile, Modifier.weight(1f))
                 TypeButton(R.drawable.ic_media, stringResource(R.string.type_media), onSelectMedia, Modifier.weight(1f))
-                TypeButton(R.drawable.ic_clipboard_light, stringResource(R.string.type_text), onSelectText, Modifier.weight(1f))
+                TypeButton(R.drawable.ic_folder, stringResource(R.string.type_folder), onSelectFolder, Modifier.weight(1f))
             }
 
             // "Selected files" section — identical to Pro (title + total size + Select, or the
@@ -209,7 +234,7 @@ fun LiteSendScreen(
 
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .heightIn(min = 168.dp, max = 260.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(dimens.radiusLg))
                     .background(colors.bottomSheet)
@@ -252,7 +277,7 @@ fun LiteSendScreen(
                     else -> {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(88.dp),
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(dimens.spaceSm),
                             verticalArrangement = Arrangement.spacedBy(dimens.spaceSm)
                         ) {

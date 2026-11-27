@@ -707,5 +707,8 @@
     <string name="screenshot_prompt_send">Send this screenshot to another device?</string>
     <string name="screenshot_prompt_action_send">Send</string>
     <string name="screenshot_prompt_action_dismiss">Not now</string>
+    <string name="send_mode_lan" translatable="false">LAN</string>
+    <string name="send_mode_qr" translatable="false">QR</string>
+    <string name="send_mode_nfc" translatable="false">NFC</string>
 </resources>
 

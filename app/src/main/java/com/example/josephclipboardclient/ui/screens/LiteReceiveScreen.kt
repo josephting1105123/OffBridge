@@ -125,7 +125,7 @@ fun LiteReceiveScreen(
             Spacer(modifier = Modifier.height(dimens.spaceXl))
 
             ReceiveGridButton(
-                iconRes = R.drawable.ic_qr_scan,
+                iconRes = R.drawable.ic_qr_frame,
                 label = stringResource(R.string.receive_scan_qr),
                 modifier = Modifier.fillMaxWidth().height(dimens.buttonHeight * 1.5f),
                 onClick = onOpenCamera

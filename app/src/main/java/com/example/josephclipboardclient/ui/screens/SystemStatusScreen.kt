@@ -55,7 +55,6 @@ import com.EntropicSoftwareLab.ClipboardShare.R
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.BentoTile
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.DesignModeToggle
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.EmptyState
-import com.EntropicSoftwareLab.ClipboardShare.ui.components.HowToUseChip
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialOverlay
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialPlaceholderDevice
@@ -92,7 +91,6 @@ fun SystemStatusScreen(
     onActionButton: () -> Unit,
     onQrPair: () -> Unit,
     showTutorial: Boolean,
-    onShowTutorial: () -> Unit,
     onTutorialDismiss: () -> Unit,
 ) {
     val colors = AppThemeTokens.colors
@@ -126,7 +124,6 @@ fun SystemStatusScreen(
                     color = colors.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
-                HowToUseChip(onClick = onShowTutorial)
             }
 
             // At-a-glance overview — gives the screen a focal hierarchy instead of a flat stack, and

@@ -90,6 +90,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val prefs = getSharedPreferences(FILE_BRIDGE_PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(TutorialTour.KEY_IN_PROGRESS, false).apply()
 
         // Restore the user's chosen theme before inflating any layouts
         val savedTheme = prefs.getString("theme_mode", "System Default")
@@ -179,12 +180,6 @@ class MainActivity : AppCompatActivity() {
                 switchFragment(R.id.nav_send_files)
                 bottomNavView.selectedItemId = R.id.nav_send_files
             }
-        } else if (prefs.getBoolean(TutorialTour.KEY_IN_PROGRESS, false)
-            && !prefs.getBoolean(TutorialTour.KEY_COMPLETED_V2, false)
-            && !prefs.getBoolean(TutorialTour.KEY_COMPLETED, false)
-        ) {
-            // Recreated (e.g. rotation) mid-tour: the overlay isn't restored — restart from step 1.
-            startForcedTour()
         }
 
         // Warm the NFC antenna-position cache once, off the critical path.
@@ -601,11 +596,6 @@ class MainActivity : AppCompatActivity() {
             val desiredLite = isLiteMode(this)
             if (desiredLite != currentIsLite) {
                 requestDesignModeSwitch(desiredLite)
-            } else if (!currentIsLite && !TutorialTour.isForced() && forcedTourPending()) {
-                // First-ever switch into Pro: run the guided tour. forcedTourPending() already gates on
-                // Pro + not-yet-completed (KEY_COMPLETED_V2 / KEY_COMPLETED), so no new flag is needed.
-                menuBehavior.state = BottomSheetBehavior.STATE_HIDDEN  // hide the sheet so steps 1-6 are visible
-                startForcedTour()
             }
         }, 200L)
     }
@@ -663,13 +653,9 @@ class MainActivity : AppCompatActivity() {
 
     // ----------------------------------------------------- forced first-launch tour
 
+    /** The guided tour is retired (2026-11 redesign); kept so resume/back guards stay inert. */
     private fun forcedTourPending(): Boolean {
-        val p = getSharedPreferences(FILE_BRIDGE_PREFS, Context.MODE_PRIVATE)
-        if (isLiteMode(this)) return false
-        // Grandfather users who finished the legacy v1 tour — don't re-force the new v2 tour on them.
-        val done = p.getBoolean(TutorialTour.KEY_COMPLETED_V2, false) ||
-                p.getBoolean(TutorialTour.KEY_COMPLETED, false)
-        return !done || p.getBoolean(TutorialTour.KEY_IN_PROGRESS, false)
+        return false
     }
 
     private fun startForcedTour() {

@@ -45,7 +45,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.EntropicSoftwareLab.ClipboardShare.R
-import com.EntropicSoftwareLab.ClipboardShare.ui.components.HowToUseChip
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialOverlay
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialStep
@@ -66,7 +65,6 @@ fun ReceiveScreen(
     onOpenCamera: () -> Unit,
     onNfcReceive: () -> Unit,
     showTutorial: Boolean,
-    onShowTutorial: () -> Unit,
     onTutorialDismiss: () -> Unit,
 ) {
     val colors = AppThemeTokens.colors
@@ -104,7 +102,6 @@ fun ReceiveScreen(
                     color = colors.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
-                HowToUseChip(onClick = onShowTutorial)
             }
 
             var isReceiving by remember { mutableStateOf(false) }
@@ -154,8 +151,8 @@ fun ReceiveScreen(
                 horizontalArrangement = Arrangement.spacedBy(dimens.spaceMd),
             ) {
                 ReceiveGridButton(
-                    iconRes = R.drawable.ic_camera,
-                    label = stringResource(R.string.receive_open_camera),
+                    iconRes = R.drawable.ic_qr_frame,
+                    label = stringResource(R.string.receive_scan_qr),
                     modifier = Modifier.weight(1f).tutorialAnchor(anchors, "camera"),
                     onClick = onOpenCamera,
                 )

@@ -22,6 +22,7 @@ import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -51,6 +52,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.EntropicSoftwareLab.ClipboardShare.ui.components.SendMode
+import com.EntropicSoftwareLab.ClipboardShare.ui.components.SendModeToggle
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.circularReveal
 import android.graphics.Rect
 import android.widget.EditText
@@ -65,9 +68,6 @@ class FileTransferFragment : Fragment() {
     // Source-of-truth selection list (read directly by the send flow, clearSelectedFiles, etc.).
     private var selectedFiles: MutableList<TransferItem> = mutableListOf()
     private var textCounter = 1
-
-    // Set in onCreateView; gates Lite-only device polling in onViewCreated.
-    private var isLiteMode = false
 
     private val liteDevicesState = mutableStateOf<List<SendDeviceUi>>(emptyList())
     private val liteDevicesLoadingState = mutableStateOf(true)
@@ -86,6 +86,7 @@ class FileTransferFragment : Fragment() {
 
     /** Drives the Compose Send-Files tutorial overlay (item 1: migrated off the legacy View overlay). */
     private val showSendTutorialState = mutableStateOf(false)
+    private val proSendModeState = mutableStateOf(SendMode.LAN)
 
     /** Window bounds of the header "How to use" chip — the forced tour's closer step spotlights it. */
     var howToUseChipBounds: Rect? = null
@@ -160,8 +161,13 @@ class FileTransferFragment : Fragment() {
         // A present-but-disabled adapter stays enabled; the downstream NFC flow guides turning it on.
         val nfcUnavailable = NfcAdapter.getDefaultAdapter(requireContext()) == null
         val prefs = requireContext().getSharedPreferences(FILE_BRIDGE_PREFS, Context.MODE_PRIVATE)
+        val savedMode = prefs.getString("pro_send_mode", SendMode.LAN)
+        proSendModeState.value = when {
+            savedMode == SendMode.NFC && !nfcUnavailable -> SendMode.NFC
+            savedMode == SendMode.QR -> SendMode.QR
+            else -> SendMode.LAN
+        }
         val isLite = isLiteMode(requireContext())
-        isLiteMode = isLite
         
         val revealX = arguments?.getFloat("reveal_x", -1f) ?: -1f
         val revealY = arguments?.getFloat("reveal_y", -1f) ?: -1f
@@ -181,7 +187,7 @@ class FileTransferFragment : Fragment() {
                                 totalSizeBytes = totalSizeBytesState.value,
                                 onSelectFile = ::onSelectFile,
                                 onSelectMedia = ::onSelectMedia,
-                                onSelectText = ::onSelectText,
+                                onSelectFolder = ::onSelectFolder,
                                 onRemoveFile = ::onRemoveFile,
                                 onMoveFile = ::onMoveFile,
                                 onPreviewFile = ::previewFile,
@@ -201,44 +207,86 @@ class FileTransferFragment : Fragment() {
                             )
                         }
                     } else {
-                    FileTransferScreen(
-                        selectedFiles = selectedFilesState.value,
-                        sendEnabled = sendEnabledState.value,
-                        totalSizeBytes = totalSizeBytesState.value,
-                        onSelectFile = ::onSelectFile,
-                        onSelectMedia = ::onSelectMedia,
-                        onSelectFolder = ::onSelectFolder,
-                        onSelectText = ::onSelectText,
-                        onSelectApp = ::onSelectApp,
-                        onRemoveFile = ::onRemoveFile,
-                        onMoveFile = ::onMoveFile,
-                        onPreviewFile = ::previewFile,
-                        selectionMode = selectionModeState.value,
-                        selectedIndices = selectedIndicesState.value,
-                        onToggleSelectMode = ::setSelectionMode,
-                        onToggleSelection = ::toggleSelection,
-                        onSelectAll = ::toggleSelectAll,
-                        onDeleteSelected = ::deleteSelectedFiles,
-                        onSend = ::showSendViaChooser,
-                        onHowToUse = { showSendTutorialState.value = true },
-                        onHowToUseChipBounds = { r ->
-                            howToUseChipBounds = Rect(
-                                r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt(),
+                        val mode = proSendModeState.value
+                        val toggle: @Composable () -> Unit = {
+                            SendModeToggle(
+                                selected = mode,
+                                onSelect = ::setProSendMode,
+                                nfcEnabled = !nfcUnavailable,
                             )
-                        },
-                        onTransferHistory = ::openTransferHistory,
-                        showTutorial = showSendTutorialState.value,
-                        onTutorialDismiss = { showSendTutorialState.value = false },
-                        onTutorialComplete = ::onSendTutorialComplete,
-                        showSendVia = showSendViaState.value,
-                        nfcUnavailable = nfcUnavailable,
-                        onSendViaChoose = ::onSendViaChoose,
-                        onSendViaDismiss = { showSendViaState.value = false },
-                    )
+                        }
+                        if (mode == SendMode.LAN) {
+                            LiteSendScreen(
+                                selectedFiles = selectedFilesState.value,
+                                totalSizeBytes = totalSizeBytesState.value,
+                                onSelectFile = ::onSelectFile,
+                                onSelectMedia = ::onSelectMedia,
+                                onSelectFolder = ::onSelectFolder,
+                                onRemoveFile = ::onRemoveFile,
+                                onMoveFile = ::onMoveFile,
+                                onPreviewFile = ::previewFile,
+                                selectionMode = selectionModeState.value,
+                                selectedIndices = selectedIndicesState.value,
+                                onToggleSelectMode = ::setSelectionMode,
+                                onToggleSelection = ::toggleSelection,
+                                onSelectAll = ::toggleSelectAll,
+                                onDeleteSelected = ::deleteSelectedFiles,
+                                devices = liteDevicesState.value,
+                                devicesLoading = liteDevicesLoadingState.value,
+                                sendingIp = liteSendingIpState.value,
+                                onSendToDevice = ::sendToLiteDevice,
+                                onPairDevice = ::pairLiteDevice,
+                                onGoToPairing = { (activity as? MainActivity)?.openPairingTab() },
+                                onSendViaQr = { gateAndLaunchOffGridSend(OffGridSendActivity.PRESENTATION_QR) },
+                                headerAction = toggle,
+                                onTransferHistory = ::openTransferHistory,
+                            )
+                        } else {
+                            FileTransferScreen(
+                                selectedFiles = selectedFilesState.value,
+                                sendEnabled = sendEnabledState.value,
+                                totalSizeBytes = totalSizeBytesState.value,
+                                onSelectFile = ::onSelectFile,
+                                onSelectMedia = ::onSelectMedia,
+                                onSelectFolder = ::onSelectFolder,
+                                onSelectText = ::onSelectText,
+                                onSelectApp = ::onSelectApp,
+                                onRemoveFile = ::onRemoveFile,
+                                onMoveFile = ::onMoveFile,
+                                onPreviewFile = ::previewFile,
+                                selectionMode = selectionModeState.value,
+                                selectedIndices = selectedIndicesState.value,
+                                onToggleSelectMode = ::setSelectionMode,
+                                onToggleSelection = ::toggleSelection,
+                                onSelectAll = ::toggleSelectAll,
+                                onDeleteSelected = ::deleteSelectedFiles,
+                                onSend = {
+                                    gateAndLaunchOffGridSend(
+                                        if (mode == SendMode.NFC) OffGridSendActivity.PRESENTATION_NFC
+                                        else OffGridSendActivity.PRESENTATION_QR
+                                    )
+                                },
+                                onTransferHistory = ::openTransferHistory,
+                                showTutorial = showSendTutorialState.value,
+                                onTutorialDismiss = { showSendTutorialState.value = false },
+                                onTutorialComplete = ::onSendTutorialComplete,
+                                showSendVia = showSendViaState.value,
+                                nfcUnavailable = nfcUnavailable,
+                                onSendViaChoose = ::onSendViaChoose,
+                                onSendViaDismiss = { showSendViaState.value = false },
+                                headerAction = toggle,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    private fun setProSendMode(mode: String) {
+        proSendModeState.value = mode
+        requireContext().getSharedPreferences(FILE_BRIDGE_PREFS, Context.MODE_PRIVATE)
+            .edit().putString("pro_send_mode", mode).apply()
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -250,7 +298,7 @@ class FileTransferFragment : Fragment() {
             fragmentJob = Job()
             uiScope = CoroutineScope(Dispatchers.Main + fragmentJob)
         }
-        if (isLiteMode) startLiteDevicePolling()
+        startLiteDevicePolling()
 
         // Clear the selection once Pro's devices screen reports a queued send, then jump to the
         // outgoing record's history detail.
