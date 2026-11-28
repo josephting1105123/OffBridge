@@ -20,6 +20,7 @@ import com.joseph.clipboard.windows.network.QrHostCoordinator
 import com.joseph.clipboard.windows.network.QrPairCoordinator
 import com.joseph.clipboard.windows.network.QrPairHost
 import com.joseph.clipboard.windows.network.WireFrames
+import com.joseph.clipboard.windows.network.control.OpenSendCrypto
 import com.joseph.clipboard.windows.network.control.SessionCrypto
 import com.joseph.clipboard.windows.network.ClipboardTargeting
 import com.joseph.clipboard.windows.network.PairingClient
@@ -119,7 +120,11 @@ data class OutgoingFileSession(
     // Off-grid only: the raw ECDH secret when the phone asked for the sealed stream at ACCEPT_OFFER,
     // else null. A resume arrives from a never-paired IP with no pairing key, so this is the only
     // key it can be sealed with.
-    val p2pSealKey: ByteArray? = null
+    val p2pSealKey: ByteArray? = null,
+    // OPEN1, in memory only (never persisted).
+    val openSealKey: ByteArray? = null,
+    val openAuthKey: ByteArray? = null,
+    val openCode: String? = null,
 )
 
 data class IncomingFileSession(
@@ -145,6 +150,10 @@ data class IncomingFileSession(
     // Non-null marks a Quick Share offer: the code the phone is showing. Such a sender is a stranger
     // on the LAN rather than a paired device, has no senderIp to dial back, and can't resume.
     val pin: String? = null,
+    // OPEN1, in memory only (never persisted).
+    val openSealKey: ByteArray? = null,
+    val openAuthKey: ByteArray? = null,
+    val openCode: String? = null,
 )
 
 // Mirrors Android TransferRecord (schema v2): per-file facts are
@@ -195,6 +204,12 @@ class ClipboardAppController {
         val visualPin: String? = null,
         /** The user tapped "Codes match"; the overlay drops the button and waits for the peer. */
         val userConfirmed: Boolean = false,
+    )
+
+    data class OutgoingCodePrompt(
+        val sessionId: String,
+        val deviceName: String,
+        val code: String,
     )
 
     // SupervisorJob so one child coroutine's uncaught exception can't cancel the whole scope's Job
@@ -282,6 +297,10 @@ class ClipboardAppController {
     // For UI popups regarding incoming files
     private val _incomingFileOffer = MutableStateFlow<IncomingFileSession?>(null)
     val incomingFileOffer: StateFlow<IncomingFileSession?> = _incomingFileOffer
+
+    // Sender-side 4-digit verification code prompts while awaiting ACCEPT_OFFER on concurrent OPEN1 sends.
+    private val _outgoingCodePrompt = MutableStateFlow<List<OutgoingCodePrompt>>(emptyList())
+    val outgoingCodePrompt: StateFlow<List<OutgoingCodePrompt>> = _outgoingCodePrompt.asStateFlow()
     
     // Navigation event: emits session ID when accept is clicked, so UI can show transfer history
     private val _navigateToTransferSession = MutableStateFlow<String?>(null)
@@ -361,7 +380,10 @@ class ClipboardAppController {
         },
         onAcceptReceived = { sessionId, fgcm, useV2, socket ->
             val session = activeOutgoingFileSessions[sessionId]
-            if (session != null) {
+            if (session != null && session.openAuthKey != null) {
+                // OPEN1 sessions require the authenticated OPEN accept branch; refuse anything else.
+                try { socket.close() } catch (_: Exception) {}
+            } else if (session != null) {
                 // Android accepted our offer. Stream files out! (LAN accept never carries the
                 // delivery-ack suffix, so ackExpected = false here.) "fgcm"/"fgcm2" ⇒ seal the bulk
                 // stream with FileSeal under the shared pairing key; "fgcm2" selects the v2 AEAD.
@@ -383,6 +405,11 @@ class ClipboardAppController {
         },
         onResumeReceived = { sessionId, fileIndex, offset, ackExpected, fgcm, useV2, seal, socket ->
             val session = activeOutgoingFileSessions[sessionId]
+            if (session != null && session.openAuthKey != null) {
+                // OPEN1 sessions do not resume.
+                try { socket.close() } catch (_: Exception) {}
+                return@FileTransferDaemon
+            }
             // Bounds-check the network-supplied resume position before trusting it, so a bad
             // (fileIndex, offset) can't make the sender skip past or re-send file data (mirrors the
             // Android TransferDaemon RESUME_REQUEST guard). A malformed position closes the socket.
@@ -418,6 +445,8 @@ class ClipboardAppController {
             if (_transferHistory.value.find { it.sessionId == sessionId }?.status != "completed") {
                 updateRecord(sessionId) { it.copy(status = "cancelled") }
             }
+            _outgoingCodePrompt.update { list -> list.filterNot { it.sessionId == sessionId } }
+            _incomingFileOffer.update { if (it?.sessionId == sessionId && it.openAuthKey != null) null else it }
             // Abort any live stream for this session, not just the history row: drop the session
             // state so a cancelled transfer can't be accepted/resumed later, then close the data
             // socket to interrupt a blocked read/write now. Record is marked "cancelled" BEFORE the
@@ -440,7 +469,80 @@ class ClipboardAppController {
         // XP-05: admit an off-grid receiver's RESUME_REQUEST past the LAN trust gate when its sessionId
         // names a live outgoing p2p session (registered in handleP2pHello with transport="p2p").
         isOffGridResumeSession = { sid -> activeOutgoingFileSessions[sid]?.transport == "p2p" },
-        offGridResumeKey = { sid -> activeOutgoingFileSessions[sid]?.takeIf { it.transport == "p2p" }?.p2pAuthKey }
+        offGridResumeKey = { sid -> activeOutgoingFileSessions[sid]?.takeIf { it.transport == "p2p" }?.p2pAuthKey },
+        isOpenSession = { sid, remoteIp, header ->
+            when {
+                header.startsWith("ACCEPT_OFFER|") || header.startsWith("DECLINE_OFFER|") -> {
+                    val out = activeOutgoingFileSessions[sid]
+                    out != null && out.openAuthKey != null && out.targetIp == remoteIp
+                }
+                header.startsWith("CANCEL_TRANSFER|") -> {
+                    val out = activeOutgoingFileSessions[sid]
+                    val inc = activeIncomingFileSessions[sid]
+                    (out != null && out.openAuthKey != null && out.targetIp == remoteIp) ||
+                        (inc != null && inc.openAuthKey != null && inc.senderIp == remoteIp)
+                }
+                else -> false
+            }
+        },
+        isActiveSessionId = { sid ->
+            activeIncomingFileSessions.containsKey(sid) || activeOutgoingFileSessions.containsKey(sid)
+        },
+        isAnyOpenSession = { sid ->
+            activeOutgoingFileSessions[sid]?.openAuthKey != null ||
+                activeIncomingFileSessions[sid]?.openAuthKey != null
+        },
+        registerOpenOffer = { ip, sessionId, deviceName, manifest, sealKey, authKey, code ->
+            if (activeOutgoingFileSessions.containsKey(sessionId)) {
+                false
+            } else {
+                val safeManifest = manifest.map { (name, size) -> FileStreamer.sanitizeIncomingFileName(name) to size }
+                val session = IncomingFileSession(
+                    sessionId = sessionId,
+                    senderIp = ip,
+                    senderName = deviceName,
+                    manifest = safeManifest,
+                    openSealKey = sealKey,
+                    openAuthKey = authKey,
+                    openCode = code,
+                )
+                activeIncomingFileSessions.putIfAbsent(sessionId, session) == null
+            }
+        },
+        removeOpenOffer = { sessionId ->
+            activeIncomingFileSessions.computeIfPresent(sessionId) { _, cur ->
+                if (cur.openAuthKey != null) null else cur
+            }
+        },
+        showOpenOffer = { sessionId ->
+            val session = activeIncomingFileSessions[sessionId]
+            if (session != null && showPairedOffer(session)) {
+                if (activeIncomingFileSessions[sessionId] == null) {
+                    _incomingFileOffer.update { if (it?.sessionId == sessionId && it.openAuthKey != null) null else it }
+                } else {
+                    onRequestForeground?.invoke()
+                }
+            }
+        },
+        onOpenAcceptReceived = { sessionId, remoteIp, proofB64, socket ->
+            val session = activeOutgoingFileSessions[sessionId]
+            val authKey = session?.openAuthKey
+            val sealKey = session?.openSealKey
+            val proof = proofB64?.let {
+                try { Base64.getDecoder().decode(it) } catch (_: Exception) { null }
+            }
+            if (session != null && authKey != null && sealKey != null &&
+                session.targetIp == remoteIp &&
+                OpenSendCrypto.verify(OpenSendCrypto.acceptProof(authKey, sessionId), proof)
+            ) {
+                updateRecord(sessionId) { if (it.status == "pending") it.copy(status = "transferring") else it }
+                _outgoingCodePrompt.update { list -> list.filterNot { it.sessionId == sessionId } }
+                streamFilesToSocket(session, socket, 0, 0L, ackExpected = false, fileKey = sealKey, useV2 = true)
+            } else {
+                DiagLog.w("DROP $remoteIp: OPEN ACCEPT_OFFER for $sessionId refused")
+                try { socket.close() } catch (_: Exception) {}
+            }
+        },
     )
 
     /** Offers from stock Quick Share. They share the prompt, save folder and history with paired devices. */
@@ -489,10 +591,29 @@ class ClipboardAppController {
         reservedNames = { resolvedIncomingNames.values.flatten().toSet() },
     )
 
-    /** A paired device takes the prompt from an unanswered Quick Share offer, which is then refused. */
-    private fun showPairedOffer(session: IncomingFileSession) {
+    /** A paired offer displaces an unanswered Quick Share or pending OPEN1 offer on screen and refuses it.
+     *  An OPEN1 offer never displaces the offer already on screen — the newcomer is refused instead. */
+    private fun showPairedOffer(session: IncomingFileSession): Boolean {
+        if (session.openAuthKey != null) {
+            if (!_incomingFileOffer.compareAndSet(null, session)) {
+                activeIncomingFileSessions.remove(session.sessionId)
+                scope.launch(Dispatchers.IO) {
+                    Net.sendString(session.senderIp, Ports.FILE_TRANSFER, "DECLINE_OFFER|${session.sessionId}\n")
+                }
+                return false
+            }
+            return true
+        }
         val displaced = _incomingFileOffer.getAndUpdate { session }
-        if (displaced?.pin != null) declineQuickShare(displaced.sessionId)
+        if (displaced?.pin != null) {
+            declineQuickShare(displaced.sessionId)
+        } else if (displaced?.openAuthKey != null && displaced.sessionId != session.sessionId) {
+            activeIncomingFileSessions.remove(displaced.sessionId)
+            scope.launch(Dispatchers.IO) {
+                Net.sendString(displaced.senderIp, Ports.FILE_TRANSFER, "DECLINE_OFFER|${displaced.sessionId}\n")
+            }
+        }
+        return true
     }
 
     /** Clears everything held for a Quick Share session. Safe to call more than once. */
@@ -991,12 +1112,16 @@ class ClipboardAppController {
                 saveHistory()
                 return@launch
             }
+            val peer = transferDaemon.getDiscoveredNodes().find { it.ip == targetIp }
+                ?: _discoveredDevices.value.find { it.ip == targetIp }
+            val useOpen = peer?.supportsOpenSend == true
+            val peerName = peer?.name?.takeIf { it.isNotBlank() } ?: targetIp
             val session = OutgoingFileSession(sessionId, targetIp, files)
             activeOutgoingFileSessions[sessionId] = session
 
             // Record the attempt up-front (mirrors the Android sender) so the history detail the
             // send flow navigates to exists from the moment Send is pressed, not after the
-            // handshake. A failed/unacknowledged offer flips it to "paused" below.
+            // handshake. A failed/unacknowledged offer flips it to "paused" (or "cancelled" for OPEN1) below.
             val record = TransferRecord(
                 sessionId = sessionId,
                 deviceName = targetIp, // shown as-is until discovery supplies a name
@@ -1028,44 +1153,122 @@ class ClipboardAppController {
                     val inStream = socket.getInputStream()
 
                     val deviceName = SecurityVault.getDeviceName()
-                    val offerHeader = WireFrames.offerLine(sessionId, deviceName, files.size)
                     // Use the session's OFFER-time length snapshot so the wire MANIFEST and the byte
                     // count streamFilesToSocket commits to are guaranteed identical.
                     val manifestStr = ManifestCodec.encode(
                         files.mapIndexed { idx, f -> f.name to session.fileSizes[idx] }
                     )
 
-                    outStream.write(offerHeader.toByteArray(Charsets.UTF_8))
-                    outStream.write(manifestStr.toByteArray(Charsets.UTF_8))
-                    outStream.flush()
+                    if (useOpen) {
+                        val kp = OpenSendCrypto.newKeyPair()
+                        val myPub = OpenSendCrypto.encodePub(kp.public)
+                        val safeName = deviceName.replace('|', '/').replace('\n', '/')
+                        val commitB64 = Base64.getEncoder().encodeToString(OpenSendCrypto.commit(myPub))
+                        val offerHeader = "OFFER_OPEN|$sessionId|$safeName|${files.size}|$commitB64\n"
 
-                    // Wait for the receiver's next line.
-                    var response = Net.readLineUtf8(inStream)
-
-                    // AUTH2: a new receiver may challenge us to prove we hold the shared pairing key
-                    // before it shows its incoming-file popup. Answer with HMAC-SHA256(pairingKey,
-                    // nonce), then read the real OFFER_RECEIVED. An old receiver sends OFFER_RECEIVED
-                    // directly and we fall straight through — so we tolerate BOTH sequences without
-                    // depending on the peer's advertised caps. Byte-identical to Android's sender path.
-                    if (response.startsWith("OFFER_CHALLENGE|")) {
-                        val nonce = java.util.Base64.getDecoder().decode(response.removePrefix("OFFER_CHALLENGE|"))
-                        val pairingKey = SecurityVault.getAesKey(targetIp)
-                            ?: throw Exception("No pairing key to answer OFFER_CHALLENGE for $targetIp")
-                        val proof = SessionCrypto.hmacSha256(pairingKey, nonce)
-                        outStream.write(WireFrames.offerProofLine(java.util.Base64.getEncoder().encodeToString(proof)).toByteArray(Charsets.UTF_8))
+                        outStream.write(offerHeader.toByteArray(Charsets.UTF_8))
+                        outStream.write(manifestStr.toByteArray(Charsets.UTF_8))
                         outStream.flush()
-                        response = Net.readLineUtf8(inStream)
-                    }
 
-                    if (response != "OFFER_RECEIVED") {
-                        System.err.println("Receiver did not acknowledge offer: $response")
-                        // Same as the Android sender's failure path: keep the session alive for a
-                        // receiver-initiated reconnect and surface the attempt as paused.
-                        updateRecord(sessionId) { it.copy(status = "paused") }
+                        val keyLine = Net.readLineUtf8(inStream)
+                        if (!keyLine.startsWith("OPEN_KEY|")) {
+                            throw Exception("OPEN: expected OPEN_KEY from $targetIp, got ${keyLine.take(32)}")
+                        }
+                        val receiverPubBytes = try {
+                            Base64.getDecoder().decode(keyLine.removePrefix("OPEN_KEY|"))
+                        } catch (e: Exception) {
+                            throw Exception("OPEN: malformed OPEN_KEY base64 from $targetIp", e)
+                        }
+                        val receiverPub = OpenSendCrypto.decodePub(receiverPubBytes)
+                            ?: throw Exception("OPEN: invalid OPEN_KEY from $targetIp")
+                        val keys = OpenSendCrypto.derive(
+                            myPriv = kp.private,
+                            peerPub = receiverPub,
+                            sessionId = sessionId,
+                            senderPub = myPub,
+                            receiverPub = receiverPubBytes,
+                        )
+                        if (_transferHistory.value.find { it.sessionId == sessionId }?.status == "cancelled") {
+                            throw Exception("OPEN: session $sessionId cancelled before reveal")
+                        }
+                        val stored = activeOutgoingFileSessions.computeIfPresent(sessionId) { _, cur ->
+                            cur.copy(
+                                openSealKey = keys.sealKey,
+                                openAuthKey = keys.authKey,
+                                openCode = keys.code,
+                            )
+                        } ?: throw Exception("OPEN: session $sessionId cancelled during handshake")
+
+                        val revealB64 = Base64.getEncoder().encodeToString(myPub)
+                        outStream.write("OPEN_REVEAL|$revealB64\n".toByteArray(Charsets.UTF_8))
+                        outStream.flush()
+
+                        val ack = Net.readLineUtf8(inStream)
+                        if (ack != "OFFER_RECEIVED") {
+                            throw Exception("OPEN: receiver did not acknowledge offer: ${ack.take(32)}")
+                        }
+                        if (_transferHistory.value.find { it.sessionId == sessionId }?.status == "cancelled") {
+                            _outgoingCodePrompt.update { list -> list.filterNot { it.sessionId == sessionId } }
+                            activeOutgoingFileSessions.remove(sessionId)
+                            Net.sendString(targetIp, Ports.FILE_TRANSFER, "CANCEL_TRANSFER|$sessionId\n")
+                        } else if (stored.openCode != null) {
+                            _outgoingCodePrompt.update { list ->
+                                val stillPending = activeOutgoingFileSessions[sessionId]?.openAuthKey != null &&
+                                    _transferHistory.value.find { it.sessionId == sessionId }?.status == "pending"
+                                if (stillPending && list.none { it.sessionId == sessionId }) {
+                                    list + OutgoingCodePrompt(sessionId, peerName, stored.openCode)
+                                } else {
+                                    list
+                                }
+                            }
+                            if (activeOutgoingFileSessions[sessionId]?.openAuthKey == null ||
+                                _transferHistory.value.find { it.sessionId == sessionId }?.status != "pending"
+                            ) {
+                                _outgoingCodePrompt.update { list -> list.filterNot { it.sessionId == sessionId } }
+                            }
+                        }
+                    } else {
+                        val offerHeader = WireFrames.offerLine(sessionId, deviceName, files.size)
+                        outStream.write(offerHeader.toByteArray(Charsets.UTF_8))
+                        outStream.write(manifestStr.toByteArray(Charsets.UTF_8))
+                        outStream.flush()
+
+                        // Wait for the receiver's next line.
+                        var response = Net.readLineUtf8(inStream)
+
+                        // AUTH2: a new receiver may challenge us to prove we hold the shared pairing key
+                        // before it shows its incoming-file popup. Answer with HMAC-SHA256(pairingKey,
+                        // nonce), then read the real OFFER_RECEIVED. An old receiver sends OFFER_RECEIVED
+                        // directly and we fall straight through — so we tolerate BOTH sequences without
+                        // depending on the peer's advertised caps. Byte-identical to Android's sender path.
+                        if (response.startsWith("OFFER_CHALLENGE|")) {
+                            val nonce = java.util.Base64.getDecoder().decode(response.removePrefix("OFFER_CHALLENGE|"))
+                            val pairingKey = SecurityVault.getAesKey(targetIp)
+                                ?: throw Exception("No pairing key to answer OFFER_CHALLENGE for $targetIp")
+                            val proof = SessionCrypto.hmacSha256(pairingKey, nonce)
+                            outStream.write(WireFrames.offerProofLine(java.util.Base64.getEncoder().encodeToString(proof)).toByteArray(Charsets.UTF_8))
+                            outStream.flush()
+                            response = Net.readLineUtf8(inStream)
+                        }
+
+                        if (response != "OFFER_RECEIVED") {
+                            System.err.println("Receiver did not acknowledge offer: $response")
+                            // Same as the Android sender's failure path: keep the session alive for a
+                            // receiver-initiated reconnect and surface the attempt as paused.
+                            updateRecord(sessionId) { it.copy(status = "paused") }
+                        }
                     }
                 }
             } catch (e: Exception) {
-                updateRecord(sessionId) { it.copy(status = "paused") }
+                if (useOpen) {
+                    activeOutgoingFileSessions.remove(sessionId)
+                    _outgoingCodePrompt.update { list -> list.filterNot { it.sessionId == sessionId } }
+                    if (_transferHistory.value.find { it.sessionId == sessionId }?.status != "completed") {
+                        updateRecord(sessionId) { it.copy(status = "cancelled") }
+                    }
+                } else {
+                    updateRecord(sessionId) { it.copy(status = "paused") }
+                }
                 e.printStackTrace()
             }
         }
@@ -1214,47 +1417,79 @@ class ClipboardAppController {
         
         scope.launch(Dispatchers.IO) {
             var socket: Socket? = null
+            val openSealKey = session.openSealKey
+            val openAuthKey = session.openAuthKey
+            val isOpen = openSealKey != null && openAuthKey != null
             try {
-                // "fgcm"/"fgcm2" requests an authenticated (FileSeal) bulk stream when the sender
-                // advertised FGCM1 and we hold its pairing key; legacy senders ignore it and stream
-                // plaintext. "fgcm2" is sent only when the sender ALSO advertises FGCM2 → v2 AEAD.
-                val fileKey = fileKeyIfAead(session.senderIp)
-                // TOFU-pinned so a later FGCM2-strip forcing v1 is blocked (XP-DEF-01); throws on downgrade.
-                val useV2 = useFileV2(session.senderIp, fileKey != null)
-                // Explicit connect timeout: the Socket(host, port) constructor blocks for the full OS
-                // timeout (~minutes) when the sender is unreachable (mirrors sendFiles).
-                socket = Socket().also { it.connect(InetSocketAddress(session.senderIp, Ports.FILE_TRANSFER), 3000) }
-                socket.soTimeout = 10000
-                // Small pushback buffer: lets answerAcceptChallengeIfExpected speculatively peek a
-                // short ACCEPT_CHALLENGE line and losslessly restore any consumed bytes if the sender
-                // decided not to challenge this time — see that function's doc.
-                val pushbackInput = java.io.PushbackInputStream(socket.getInputStream(), 512)
-                val outStream = socket.getOutputStream()
-                val acceptCmd = if (fileKey != null) "ACCEPT_OFFER|${sessionId}|${if (useV2) "fgcm2" else "fgcm"}\n" else "ACCEPT_OFFER|${sessionId}\n"
-                outStream.write(acceptCmd.toByteArray(Charsets.UTF_8))
-                outStream.flush()
+                if (openSealKey != null && openAuthKey != null) {
+                    socket = Socket().also { it.connect(InetSocketAddress(session.senderIp, Ports.FILE_TRANSFER), 3000) }
+                    socket.soTimeout = 10000
+                    val outStream = socket.getOutputStream()
+                    val proofB64 = Base64.getEncoder().encodeToString(OpenSendCrypto.acceptProof(openAuthKey, sessionId))
+                    outStream.write("ACCEPT_OFFER|$sessionId|open|$proofB64\n".toByteArray(Charsets.UTF_8))
+                    outStream.flush()
 
-                activeFileTransferSockets[sessionId] = socket
+                    activeFileTransferSockets[sessionId] = socket
 
-                val record = TransferRecord(
-                    sessionId = sessionId,
-                    deviceName = session.senderName,
-                    direction = "incoming",
-                    fileNames = session.manifest.map { it.first },
-                    totalBytes = session.manifest.sumOf { it.second },
-                    timestamp = System.currentTimeMillis(),
-                    status = "transferring",
-                    filesCompleted = 0,
-                    totalFiles = session.manifest.size,
-                    fileSizes = session.manifest.map { it.second },
-                    currentFileOffset = 0L
-                )
-                // Atomic prepend so a concurrent transfer's progress update isn't clobbered.
-                _transferHistory.update { listOf(record) + it }
-                saveHistory()
+                    val record = TransferRecord(
+                        sessionId = sessionId,
+                        deviceName = session.senderName,
+                        direction = "incoming",
+                        fileNames = session.manifest.map { it.first },
+                        totalBytes = session.manifest.sumOf { it.second },
+                        timestamp = System.currentTimeMillis(),
+                        status = "transferring",
+                        filesCompleted = 0,
+                        totalFiles = session.manifest.size,
+                        fileSizes = session.manifest.map { it.second },
+                        currentFileOffset = 0L
+                    )
+                    _transferHistory.update { listOf(record) + it }
+                    saveHistory()
 
-                answerAcceptChallengeIfExpected(pushbackInput, outStream, session.senderIp)
-                receiveFilesFromSocket(session, socket, sessionId, 0, 0L, fileKey, useV2, pushbackInput)
+                    receiveFilesFromSocket(session, socket, sessionId, 0, 0L, openSealKey, useV2 = true, socket.getInputStream())
+                } else {
+                    // "fgcm"/"fgcm2" requests an authenticated (FileSeal) bulk stream when the sender
+                    // advertised FGCM1 and we hold its pairing key; legacy senders ignore it and stream
+                    // plaintext. "fgcm2" is sent only when the sender ALSO advertises FGCM2 → v2 AEAD.
+                    val fileKey = fileKeyIfAead(session.senderIp)
+                    // TOFU-pinned so a later FGCM2-strip forcing v1 is blocked (XP-DEF-01); throws on downgrade.
+                    val useV2 = useFileV2(session.senderIp, fileKey != null)
+                    // Explicit connect timeout: the Socket(host, port) constructor blocks for the full OS
+                    // timeout (~minutes) when the sender is unreachable (mirrors sendFiles).
+                    socket = Socket().also { it.connect(InetSocketAddress(session.senderIp, Ports.FILE_TRANSFER), 3000) }
+                    socket.soTimeout = 10000
+                    // Small pushback buffer: lets answerAcceptChallengeIfExpected speculatively peek a
+                    // short ACCEPT_CHALLENGE line and losslessly restore any consumed bytes if the sender
+                    // decided not to challenge this time — see that function's doc.
+                    val pushbackInput = java.io.PushbackInputStream(socket.getInputStream(), 512)
+                    val outStream = socket.getOutputStream()
+                    val acceptCmd = if (fileKey != null) "ACCEPT_OFFER|${sessionId}|${if (useV2) "fgcm2" else "fgcm"}\n" else "ACCEPT_OFFER|${sessionId}\n"
+                    outStream.write(acceptCmd.toByteArray(Charsets.UTF_8))
+                    outStream.flush()
+
+                    activeFileTransferSockets[sessionId] = socket
+
+                    val record = TransferRecord(
+                        sessionId = sessionId,
+                        deviceName = session.senderName,
+                        direction = "incoming",
+                        fileNames = session.manifest.map { it.first },
+                        totalBytes = session.manifest.sumOf { it.second },
+                        timestamp = System.currentTimeMillis(),
+                        status = "transferring",
+                        filesCompleted = 0,
+                        totalFiles = session.manifest.size,
+                        fileSizes = session.manifest.map { it.second },
+                        currentFileOffset = 0L
+                    )
+                    // Atomic prepend so a concurrent transfer's progress update isn't clobbered.
+                    _transferHistory.update { listOf(record) + it }
+                    saveHistory()
+
+                    answerAcceptChallengeIfExpected(pushbackInput, outStream, session.senderIp)
+                    receiveFilesFromSocket(session, socket, sessionId, 0, 0L, fileKey, useV2, pushbackInput)
+                }
             } catch (e: DowngradeBlockedException) {
                 // A pinned sender dropped FGCM1/FGCM2 ⇒ downgrade attempt. Terminal (cancelled), and do
                 // NOT restore the offer dialog — else Accept loops straight back into the same block.
@@ -1271,12 +1506,23 @@ class ClipboardAppController {
             } catch (e: Exception) {
                 e.printStackTrace()
                 try { socket?.close() } catch (_: Exception) {}
-                // Connect/handshake failed before a record was created. If a history row already
-                // exists (failure after receiveFilesFromSocket started) it marks it failed itself;
-                // otherwise restore the offer so the UI isn't stuck with the dialog dismissed and
-                // no transfer in flight.
-                if (_transferHistory.value.none { it.sessionId == sessionId }) {
-                    showPairedOffer(session)
+                if (isOpen) {
+                    activeIncomingFileSessions.remove(sessionId)
+                    resolvedIncomingNames.remove(sessionId)
+                    if (_transferHistory.value.none { it.sessionId == sessionId }) {
+                        _transferHistory.update { listOf(incomingCancelledRecord(session, sessionId)) + it }
+                        saveHistory()
+                    } else {
+                        updateRecord(sessionId) { if (it.status != "completed") it.copy(status = "cancelled") else it }
+                    }
+                } else {
+                    // Connect/handshake failed before a record was created. If a history row already
+                    // exists (failure after receiveFilesFromSocket started) it marks it failed itself;
+                    // otherwise restore the offer so the UI isn't stuck with the dialog dismissed and
+                    // no transfer in flight.
+                    if (_transferHistory.value.none { it.sessionId == sessionId }) {
+                        showPairedOffer(session)
+                    }
                 }
             }
         }
@@ -1361,7 +1607,9 @@ class ClipboardAppController {
      * the receiver (Android or Windows) to reconnect and drive the real TCP RESUME_REQUEST.
      */
     fun requestPeerResumeOutgoing(sessionId: String) {
-        val targetIp = activeOutgoingFileSessions[sessionId]?.targetIp
+        val outSession = activeOutgoingFileSessions[sessionId]
+        if (outSession?.openAuthKey != null) return // OPEN1 sessions don't resume
+        val targetIp = outSession?.targetIp
         if (targetIp == null) {
             SystemTrayManager.showNotification("OffBridge", "Can't resume: the receiving device is no longer known.", TrayIcon.MessageType.WARNING)
             return
@@ -1378,6 +1626,7 @@ class ClipboardAppController {
 
     fun resumeIncomingFileTransfer(sessionId: String) {
         val session = activeIncomingFileSessions[sessionId] ?: return
+        if (session.openAuthKey != null) return // OPEN1 sessions don't resume
         val records = _transferHistory.value
         val record = records.find { it.sessionId == sessionId } ?: return
         if (record.status != "failed") return
@@ -1472,6 +1721,7 @@ class ClipboardAppController {
      * point, same as Android's three call sites.
      */
     private fun scheduleAutoResume(sessionId: String, session: IncomingFileSession) {
+        if (session.openAuthKey != null) return // OPEN1 sessions don't resume (no stored key)
         val record = _transferHistory.value.find { it.sessionId == sessionId } ?: return
         val progressed = record.filesCompleted > session.lastResumeFilesCompleted ||
             (record.filesCompleted == session.lastResumeFilesCompleted && record.currentFileOffset > session.lastResumeOffset)
@@ -1629,8 +1879,12 @@ class ClipboardAppController {
         } catch (e: Exception) {
             e.printStackTrace()
             if (_transferHistory.value.find { it.sessionId == sessionId }?.status != "cancelled") {
-                updateRecord(sessionId) { it.copy(status = "failed") }
-                scheduleAutoResume(sessionId, session)
+                if (session.openAuthKey != null) {
+                    updateRecord(sessionId) { it.copy(status = "cancelled") }
+                } else {
+                    updateRecord(sessionId) { it.copy(status = "failed") }
+                    scheduleAutoResume(sessionId, session)
+                }
             }
         } finally {
             _activeIncomingSessions.update { it - sessionId }
@@ -1712,11 +1966,16 @@ class ClipboardAppController {
             } catch (e: Exception) {
                 e.printStackTrace()
                 if (_transferHistory.value.find { it.sessionId == session.sessionId }?.status != "cancelled") {
-                    // Only the ack path can resume, so only it retains the session for a reconnect.
-                    // A non-ack abort (e.g. a source file changed mid-transfer) still surfaces "failed"
-                    // instead of leaving the row stuck on "transferring".
-                    keepSession = ackExpected
-                    updateRecord(session.sessionId) { it.copy(status = "failed") }
+                    if (session.openAuthKey != null) {
+                        keepSession = false
+                        updateRecord(session.sessionId) { it.copy(status = "cancelled") }
+                    } else {
+                        // Only the ack path can resume, so only it retains the session for a reconnect.
+                        // A non-ack abort (e.g. a source file changed mid-transfer) still surfaces "failed"
+                        // instead of leaving the row stuck on "transferring".
+                        keepSession = ackExpected
+                        updateRecord(session.sessionId) { it.copy(status = "failed") }
+                    }
                 }
             } finally {
                 activeFileTransferSockets.remove(session.sessionId)
@@ -1741,6 +2000,16 @@ class ClipboardAppController {
         if (record != null && record.status != "completed") {
             updateRecord(sessionId) { it.copy(status = "cancelled") }
         }
+        _outgoingCodePrompt.update { list -> list.filterNot { it.sessionId == sessionId } }
+        val outSession = activeOutgoingFileSessions[sessionId]
+        val inSession = activeIncomingFileSessions[sessionId]
+        if (outSession?.openAuthKey != null) {
+            activeOutgoingFileSessions.remove(sessionId)
+        }
+        if (inSession?.openAuthKey != null) {
+            activeIncomingFileSessions.remove(sessionId)
+            resolvedIncomingNames.remove(sessionId)
+        }
         // Close active socket
         try {
             activeFileTransferSockets[sessionId]?.close()
@@ -1748,10 +2017,10 @@ class ClipboardAppController {
         } catch (e: Exception) { e.printStackTrace() }
         // Notify peer. Quick Share has no side channel: closing its socket above is the notice.
         if (record != null && record.transport != "quickshare") {
+            val targetIp = outSession?.targetIp
+                ?: inSession?.senderIp
+                ?: _discoveredDevices.value.find { it.name == record.deviceName }?.ip
             scope.launch(Dispatchers.IO) {
-                val targetIp = activeOutgoingFileSessions[sessionId]?.targetIp
-                    ?: activeIncomingFileSessions[sessionId]?.senderIp
-                    ?: _discoveredDevices.value.find { it.name == record.deviceName }?.ip
                 if (targetIp != null) {
                     Net.sendString(targetIp, Ports.FILE_TRANSFER, "CANCEL_TRANSFER|$sessionId\n")
                 }

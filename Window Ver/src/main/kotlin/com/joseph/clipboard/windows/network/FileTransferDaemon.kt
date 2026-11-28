@@ -9,7 +9,9 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.util.Base64
 import kotlin.concurrent.thread
+import com.joseph.clipboard.windows.network.control.OpenSendCrypto
 import com.joseph.clipboard.windows.network.control.SessionCrypto
 
 class FileTransferDaemon(
@@ -37,9 +39,40 @@ class FileTransferDaemon(
     private val isOffGridResumeSession: (sessionId: String) -> Boolean = { false },
     /** The raw ECDH secret from [sessionId]'s P2P_HELLO, which an off-grid resume must prove
      * ([OffGridResumeAuth]) — the sessionId alone travels in the clear in P2P_WELCOME. */
-    private val offGridResumeKey: (sessionId: String) -> ByteArray? = { null }
+    private val offGridResumeKey: (sessionId: String) -> ByteArray? = { null },
+    /** True iff [sessionId] is an active OPEN1 session matching [remoteIp] and the role implied by
+     * [header] (outgoing for ACCEPT_OFFER/DECLINE_OFFER, either direction for CANCEL_TRANSFER). */
+    private val isOpenSession: (sessionId: String, remoteIp: String, header: String) -> Boolean = { _, _, _ -> false },
+    /** True iff [sessionId] is already present in either active-sessions map (OPEN1 step 2d). */
+    private val isActiveSessionId: (sessionId: String) -> Boolean = { false },
+    /** True iff [sessionId] names any active OPEN1 session (incoming or outgoing), regardless of IP. */
+    private val isAnyOpenSession: (sessionId: String) -> Boolean = { false },
+    /** Step 4 of OPEN1: atomically registers the incoming session (putIfAbsent) before `OFFER_RECEIVED`
+     * is written; returns false if [sessionId] already exists so the daemon closes silently. */
+    private val registerOpenOffer: (
+        ip: String,
+        sessionId: String,
+        deviceName: String,
+        manifest: List<Pair<String, Long>>,
+        sealKey: ByteArray,
+        authKey: ByteArray,
+        code: String,
+    ) -> Boolean = { _, _, _, _, _, _, _ -> false },
+    /** Rolls back a session registered by [registerOpenOffer] if writing `OFFER_RECEIVED` throws. */
+    private val removeOpenOffer: (sessionId: String) -> Unit = {},
+    /** Step 4 of OPEN1: surfaces the registered incoming offer after `OFFER_RECEIVED` is sent and the socket closed. */
+    private val showOpenOffer: (sessionId: String) -> Unit = {},
+    /** Incoming ACCEPT_OFFER targeting an OPEN1 outgoing session; handler owns [socket]. */
+    private val onOpenAcceptReceived: (
+        sessionId: String,
+        remoteIp: String,
+        proofB64: String?,
+        socket: Socket,
+    ) -> Unit = { _, _, _, s -> try { s.close() } catch (_: Exception) {} },
 ) {
     private val FILE_TRANSFER_PORT = Ports.FILE_TRANSFER
+    private val openRateLock = Any()
+    private val openOfferLog = ArrayDeque<Pair<String, Long>>()
     @Volatile private var isRunning = false
     // Written by start(), read/closed by stop() from another thread — @Volatile so stop()
     // observes the bound socket and can actually close it (else the listener can stay bound).
@@ -159,10 +192,17 @@ class FileTransferDaemon(
                 // session, let it past this gate; the RESUME branch then makes it prove the session's
                 // ECDH secret before any byte flows. LAN resumes are unaffected (their session is
                 // transport="lan", so the provider returns false).
+                // OPEN1 exemption: OFFER_OPEN is gated by discoverable + rate limit + ECDH commit, and
+                // ACCEPT_OFFER / DECLINE_OFFER / CANCEL_TRANSFER are admitted when they match an active
+                // OPEN1 session for this remote IP and role.
+                val senderIp = clientSocket.inetAddress?.hostAddress
                 val isOffGridResume = header.startsWith("RESUME_REQUEST|") &&
                     header.split("|").getOrNull(1)?.let(isOffGridResumeSession) == true
-                if (!isOffGridResume && !header.startsWith("P2P_HELLO|") && !header.startsWith("P2P_BUSY")) {
-                    val senderIp = clientSocket.inetAddress?.hostAddress
+                val isOpenOffer = header.startsWith("OFFER_OPEN|")
+                val isOpenControl = senderIp != null &&
+                    (header.startsWith("ACCEPT_OFFER|") || header.startsWith("DECLINE_OFFER|") || header.startsWith("CANCEL_TRANSFER|")) &&
+                    header.split("|").getOrNull(1)?.let { sid -> isOpenSession(sid, senderIp, header) } == true
+                if (!isOffGridResume && !isOpenOffer && !isOpenControl && !header.startsWith("P2P_HELLO|") && !header.startsWith("P2P_BUSY")) {
                     if (senderIp == null || SecurityVault.getAesKey(senderIp) == null) {
                         System.err.println("Blocked transfer header '${header.take(16)}' from $senderIp — not a paired LAN node")
                         DiagLog.w("DROP $senderIp: '${header.take(16)}' — no stored pairing key for this IP (not a paired LAN node). If this is the phone, the PC likely filed the key under a different IP than the phone now sends from.")
@@ -171,7 +211,9 @@ class FileTransferDaemon(
                     }
                 }
 
-                if (header.startsWith("OFFER|")) {
+                if (isOpenOffer) {
+                    handleOpenOffer(clientSocket, inputStream, header, senderIp)
+                } else if (header.startsWith("OFFER|")) {
                     val parts = header.split("|")
                     if (parts.size >= 4) {
                         val sessionId = parts[1]
@@ -241,19 +283,26 @@ class FileTransferDaemon(
                     clientSocket.close()
                 } else if (header.startsWith("ACCEPT_OFFER|")) {
                     val parts = header.split("|")
-                    val sessionId = parts[1]
-                    // Receiver appended "fgcm"/"fgcm2" ⇒ it wants the bulk stream FileSeal-sealed;
-                    // "fgcm2" additionally selects the v2 AEAD (per-session key + session/file-bound AAD).
-                    val acceptFlags = parts.drop(2)
-                    val fgcm2 = acceptFlags.contains("fgcm2")
-                    val fgcm = acceptFlags.contains("fgcm") || fgcm2
-                    if (!performAcceptAuth2Challenge(clientSocket, inputStream)) { clientSocket.close(); return@thread }
-                    // Hand off socket to app controller to stream files out
-                    onAcceptReceived(sessionId, fgcm, fgcm2, clientSocket)
+                    val sessionId = parts.getOrNull(1) ?: run { clientSocket.close(); return@thread }
+                    if (isAnyOpenSession(sessionId)) {
+                        val proofB64 = if (parts.size >= 4 && parts[2] == "open") parts[3] else null
+                        onOpenAcceptReceived(sessionId, senderIp ?: "", proofB64, clientSocket)
+                    } else {
+                        // Receiver appended "fgcm"/"fgcm2" ⇒ it wants the bulk stream FileSeal-sealed;
+                        // "fgcm2" additionally selects the v2 AEAD (per-session key + session/file-bound AAD).
+                        val acceptFlags = parts.drop(2)
+                        val fgcm2 = acceptFlags.contains("fgcm2")
+                        val fgcm = acceptFlags.contains("fgcm") || fgcm2
+                        if (!performAcceptAuth2Challenge(clientSocket, inputStream)) { clientSocket.close(); return@thread }
+                        // Hand off socket to app controller to stream files out
+                        onAcceptReceived(sessionId, fgcm, fgcm2, clientSocket)
+                    }
                 } else if (header.startsWith("RESUME_REQUEST|")) {
                     val parts = header.split("|")
                     if (parts.size >= 4) {
                         val sessionId = parts[1]
+                        // OPEN1 sessions do not resume (no stored key); refuse immediately.
+                        if (isAnyOpenSession(sessionId)) { clientSocket.close(); return@thread }
                         val fileIndex = parts[2].toIntOrNull() ?: 0
                         val offset = parts[3].toLongOrNull() ?: 0L
                         // Receiver flags after the offset, order-independent: "ack" (COMPLETION_ACK)
@@ -281,11 +330,17 @@ class FileTransferDaemon(
                     }
                 } else if (header.startsWith("CANCEL_TRANSFER|")) {
                     val parts = header.split("|")
-                    if (parts.size >= 2) onCancelReceived(parts[1])
+                    val sid = parts.getOrNull(1)
+                    if (!sid.isNullOrEmpty() && (!isAnyOpenSession(sid) || (senderIp != null && isOpenSession(sid, senderIp, header)))) {
+                        onCancelReceived(sid)
+                    }
                     clientSocket.close()
                 } else if (header.startsWith("DECLINE_OFFER|")) {
                     val parts = header.split("|")
-                    if (parts.size >= 2) onCancelReceived(parts[1])
+                    val sid = parts.getOrNull(1)
+                    if (!sid.isNullOrEmpty() && (!isAnyOpenSession(sid) || (senderIp != null && isOpenSession(sid, senderIp, header)))) {
+                        onCancelReceived(sid)
+                    }
                     clientSocket.close()
                 } else if (header.startsWith("P2P_HELLO|")) {
                     // Off-grid "send via QR": an Android phone scanned our QR and
@@ -381,5 +436,130 @@ class FileTransferDaemon(
         // covers off-grid p2p requesters, which never appear in LAN discovery at all): skip the
         // challenge, exactly as before.
         return true
+    }
+
+    private fun allowOpenOffer(senderIp: String, nowMs: Long = System.currentTimeMillis()): Boolean =
+        synchronized(openRateLock) {
+            val cutoff = nowMs - OPEN_RATE_WINDOW_MS
+            while (openOfferLog.isNotEmpty() && openOfferLog.first().second < cutoff) {
+                openOfferLog.removeFirst()
+            }
+            if (openOfferLog.size >= OPEN_RATE_MAX_TOTAL) return false
+            if (openOfferLog.count { it.first == senderIp } >= OPEN_RATE_MAX_PER_IP) return false
+            openOfferLog.addLast(senderIp to nowMs)
+            true
+        }
+
+    /**
+     * OPEN1 Connection 1 receiver handshake (steps 2a–2d and 4 of the shared protocol spec).
+     * Any check failure closes the socket silently with no reply and no popup.
+     */
+    private fun handleOpenOffer(
+        clientSocket: Socket,
+        inputStream: java.io.InputStream,
+        header: String,
+        senderIp: String?,
+    ) {
+        try {
+            if (senderIp.isNullOrEmpty()) {
+                clientSocket.close()
+                return
+            }
+            // Step 2a: exact 5-part header, fileCount >= 1, 32-byte SHA-256 commit.
+            val parts = header.split("|")
+            if (parts.size != 5) {
+                clientSocket.close()
+                return
+            }
+            val sessionId = parts[1]
+            val senderName = parts[2]
+            val fileCount = parts[3].toIntOrNull()
+            val commit = try { Base64.getDecoder().decode(parts[4]) } catch (_: Exception) { null }
+            if (sessionId.isEmpty() || fileCount == null || fileCount < 1 || commit == null || commit.size != 32) {
+                clientSocket.close()
+                return
+            }
+            // Step 2b: device must be discoverable.
+            if (!SecurityVault.isDiscoverable()) {
+                clientSocket.close()
+                return
+            }
+            // Step 2c: rolling 10-minute rate limit (3 per IP, 10 total), counted after 2a–2b pass.
+            if (!allowOpenOffer(senderIp)) {
+                DiagLog.w("DROP $senderIp: OFFER_OPEN rate-limited")
+                clientSocket.close()
+                return
+            }
+            // Step 2d: sessionId must not already exist in active sessions.
+            if (isActiveSessionId(sessionId)) {
+                clientSocket.close()
+                return
+            }
+
+            clientSocket.soTimeout = 10000
+            val manifestLine = Net.readLineUtf8(inputStream)
+            val manifest = ManifestCodec.parse(manifestLine)
+            if (manifest.isEmpty() || manifest.any { it.second < 0L }) {
+                clientSocket.close()
+                return
+            }
+
+            val kp = OpenSendCrypto.newKeyPair()
+            val myPub = OpenSendCrypto.encodePub(kp.public)
+            val out = clientSocket.getOutputStream()
+            out.write("OPEN_KEY|${Base64.getEncoder().encodeToString(myPub)}\n".toByteArray(Charsets.UTF_8))
+            out.flush()
+
+            // Step 4: read OPEN_REVEAL (10 s timeout), verify SHA-256(senderPub) == commit and SPKI key.
+            val revealLine = Net.readLineUtf8(inputStream)
+            if (!revealLine.startsWith("OPEN_REVEAL|")) {
+                clientSocket.close()
+                return
+            }
+            val senderPubBytes = try {
+                Base64.getDecoder().decode(revealLine.removePrefix("OPEN_REVEAL|"))
+            } catch (_: Exception) {
+                null
+            }
+            if (senderPubBytes == null || !OpenSendCrypto.verify(commit, OpenSendCrypto.commit(senderPubBytes))) {
+                clientSocket.close()
+                return
+            }
+            val senderPub = OpenSendCrypto.decodePub(senderPubBytes)
+            if (senderPub == null) {
+                clientSocket.close()
+                return
+            }
+
+            val keys = OpenSendCrypto.derive(
+                myPriv = kp.private,
+                peerPub = senderPub,
+                sessionId = sessionId,
+                senderPub = senderPubBytes,
+                receiverPub = myPub,
+            )
+            if (!registerOpenOffer(senderIp, sessionId, senderName, manifest, keys.sealKey, keys.authKey, keys.code)) {
+                clientSocket.close()
+                return
+            }
+            try {
+                out.write("OFFER_RECEIVED\n".toByteArray(Charsets.UTF_8))
+                out.flush()
+            } catch (e: Exception) {
+                removeOpenOffer(sessionId)
+                throw e
+            }
+            try { clientSocket.close() } catch (_: Exception) {}
+            showOpenOffer(sessionId)
+        } catch (e: Exception) {
+            DiagLog.w("OPEN offer from $senderIp failed: ${e.message ?: e.javaClass.simpleName}")
+            try { clientSocket.close() } catch (_: Exception) {}
+        }
+    }
+
+    companion object {
+        private const val OPEN_RATE_WINDOW_MS = 10L * 60L * 1000L
+        private const val OPEN_RATE_MAX_PER_IP = 3
+        private const val OPEN_RATE_MAX_TOTAL = 10
     }
 }
