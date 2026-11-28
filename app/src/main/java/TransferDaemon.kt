@@ -65,6 +65,10 @@ object TransferDaemon {
         _activeSessions[sessionId] = session
     }
 
+    fun putActiveSessionIfAbsent(sessionId: String, session: TransferSession): Boolean {
+        return _activeSessions.putIfAbsent(sessionId, session) == null
+    }
+
     /** Non-null only while an off-grid sender screen is advertising. */
     @Volatile
     private var _p2pContext: P2pAdvertisingContext? = null
@@ -332,8 +336,16 @@ object TransferDaemon {
      */
     const val ACCEPT_AUTH_CAP = "AUTH2R"
 
+    /**
+     * Pairing-free LAN file-send capability token (`OPEN1`), advertised comma-joined after
+     * [ACCEPT_AUTH_CAP]. Presence means the peer accepts `OFFER_OPEN` (ephemeral P-256 ECDH +
+     * 4-digit verification code + FileSeal v2) without requiring a stored pairing key. Parsed into
+     * [DiscoveredDevice.supportsOpenSend].
+     */
+    const val OPEN_SEND_CAP = "OPEN1"
+
     /** Capability list advertised in discovery — comma-joined, order-stable, parsed by `contains`. */
-    internal val DISCOVERY_CAPS = "$CLIPBOARD_GCM_CAP,$FILE_GCM_CAP,$FILE_GCM_CAP_V2,$OFFER_AUTH_CAP,$ACCEPT_AUTH_CAP"
+    internal val DISCOVERY_CAPS = "$CLIPBOARD_GCM_CAP,$FILE_GCM_CAP,$FILE_GCM_CAP_V2,$OFFER_AUTH_CAP,$ACCEPT_AUTH_CAP,$OPEN_SEND_CAP"
     internal const val DISCOVERY_INTERVAL_MIN_MS = 3000L
     internal const val DISCOVERY_INTERVAL_MAX_MS = 12000L
     internal const val DISCOVERY_WAKE_WINDOW_MS = 20000L
@@ -354,6 +366,8 @@ object TransferDaemon {
      * so transient blips self-heal without a tap while a dead route still degrades to manual resume.
      */
     internal fun scheduleAutoResume(context: Context, session: TransferSession): Boolean {
+        // OPEN sessions don't resume (no stored key)
+        if (session.openAuthKey != null) return false
         if (session.isCancelled) return false
         // Off-grid (Wi-Fi Direct / SoftAP) sessions can't be auto-resumed here: resumeIncomingTransfer
         // re-dials a plain default-network Socket to session.targetIp, which has no route to the

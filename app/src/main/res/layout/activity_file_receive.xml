@@ -97,6 +97,17 @@
             android:textSize="18sp"
             android:layout_marginBottom="24dp"/>
 
+        <TextView
+            android:id="@+id/tvIncomingCode"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:textColor="?attr/appGreen"
+            android:textSize="18sp"
+            android:fontFeatureSettings="tnum"
+            android:layout_marginBottom="24dp"
+            android:visibility="gone"/>
+
         <Button
             android:id="@+id/btnAcceptTransfer"
             android:layout_width="match_parent"

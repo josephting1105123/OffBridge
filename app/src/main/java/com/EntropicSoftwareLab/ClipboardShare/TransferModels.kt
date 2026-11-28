@@ -33,6 +33,11 @@ data class DiscoveredDevice(
      * every pre-existing positional [DiscoveredDevice] constructor call stays valid unchanged.
      * Defaults false so un-updated peers are byte-identical. */
     val supportsAuth2Accept: Boolean = false,
+    /** Peer advertised the [TransferDaemon.OPEN_SEND_CAP] token → it accepts pairing-free OPEN1
+     * file offers (ephemeral P-256 ECDH + 4-digit verification code + FileSeal v2). Appended at the
+     * end so pre-existing positional [DiscoveredDevice] constructor calls stay valid unchanged.
+     * Defaults false so legacy peers stay on the paired flow. */
+    val supportsOpenSend: Boolean = false,
 )
 
 data class TransferSession(
@@ -102,6 +107,10 @@ data class TransferSession(
      * receiver comes back from an IP the LAN trust gate has never seen. Null on LAN sessions.
      */
     @Volatile var p2pAuthKey: ByteArray? = null,
+    /** OPEN1 pairing-free session keys; in memory only, never persisted. */
+    @Volatile var openSealKey: ByteArray? = null,
+    @Volatile var openAuthKey: ByteArray? = null,
+    @Volatile var openCode: String? = null,
     /**
      * Receive-side destination snapshot, resolved from the "save_location_uri"/"save_media_to"
      * prefs ONCE when the session's first download stream opens and pinned here for every later
