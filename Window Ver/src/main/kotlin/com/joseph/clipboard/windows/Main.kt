@@ -85,8 +85,10 @@ import com.joseph.clipboard.windows.storage.TranslationManager
 import com.joseph.clipboard.windows.theme.SurfaceElevatedDark
 import com.joseph.clipboard.windows.theme.GreenText
 import com.joseph.clipboard.windows.theme.HairlineDark
+import com.joseph.clipboard.windows.theme.TabularFigures
 import com.joseph.clipboard.windows.theme.TextPrimaryDark
 import com.joseph.clipboard.windows.theme.TextSecondaryDark
+import com.joseph.clipboard.windows.theme.withInterNumerals
 
 enum class Screen {
     SEND_FILES, SYSTEM_STATUS, HISTORY, SETTINGS, ANDROID_VERSION, SYSTEM_UPDATE
@@ -400,9 +402,19 @@ fun AppContent(onMinimize: () -> Unit, appController: ClipboardAppController) {
                 // Incoming-request prompts. Each one renders as a Dialog (see ReceiverPairingOverlay), so it
                 // covers the whole window and stacks above any dialog that is already open.
                 val incomingFileOffer by appController.incomingFileOffer.collectAsState()
+                val outgoingCodePrompts by appController.outgoingCodePrompt.collectAsState()
                 
                 incomingFileOffer?.let { session ->
                     ReceiverFileOfferOverlay(session, appController)
+                }
+
+                outgoingCodePrompts.firstOrNull()?.let { prompt ->
+                    key(prompt.sessionId) {
+                        SenderOpenCodeOverlay(
+                            prompt = prompt,
+                            onCancel = { appController.cancelTransfer(prompt.sessionId) },
+                        )
+                    }
                 }
 
                 incomingPairing?.let { data ->
@@ -703,8 +715,22 @@ fun ReceiverFileOfferOverlay(session: IncomingFileSession, appController: Clipbo
                     Spacer(modifier = Modifier.height(12.dp))
                     PairingVerifyLabel()
                 }
+
+                // OPEN1 pairing-free LAN send: receiver checks the 4-digit SAS code matches the sender.
+                session.openCode?.let { openCode ->
+                    Spacer(modifier = Modifier.height(16.dp))
+                    val template = TranslationManager.getString("open_receive_code_message")
+                        .takeIf { it != "open_receive_code_message" }
+                        ?: "Accept only if %s shows this code: %s"
+                    Text(
+                        text = String.format(template, session.senderName, openCode).withInterNumerals(),
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
                 
-                Spacer(modifier = Modifier.height(if (session.pin == null) 48.dp else 32.dp))
+                Spacer(modifier = Modifier.height(if (session.pin == null && session.openCode == null) 48.dp else 32.dp))
                 
                 Button(
                     onClick = { appController.acceptIncomingFileTransfer(session.sessionId) },
@@ -724,6 +750,71 @@ fun ReceiverFileOfferOverlay(session: IncomingFileSession, appController: Clipbo
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(TranslationManager.getString("action_decline").takeIf { it != "action_decline" } ?: "Decline", color = ErrorText)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SenderOpenCodeOverlay(
+    prompt: ClipboardAppController.OutgoingCodePrompt,
+    onCancel: () -> Unit,
+) {
+    BackdropEffect()
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = DarkSurface,
+            border = BorderStroke(1.dp, HairlineDark),
+            elevation = 24.dp,
+            modifier = Modifier.modalPopIn()
+        ) {
+            Column(
+                modifier = Modifier.padding(32.dp).width(300.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                val titleText = TranslationManager.getString("open_send_code_title")
+                    .takeIf { it != "open_send_code_title" } ?: "Check the code"
+                Text(
+                    titleText,
+                    style = MaterialTheme.typography.h5.copy(fontWeight = FontWeight.Bold, color = Color.White),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                val msgTemplate = TranslationManager.getString("open_send_code_message")
+                    .takeIf { it != "open_send_code_message" }
+                    ?: "Make sure %s shows %s, then accept there."
+                Text(
+                    text = String.format(msgTemplate, prompt.deviceName, prompt.code).withInterNumerals(),
+                    color = Color.Gray,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = prompt.code,
+                    style = MaterialTheme.typography.h4.merge(TabularFigures).copy(
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 4.sp,
+                    ),
+                    color = GreenPrimary,
+                )
+                Spacer(modifier = Modifier.height(32.dp))
+                Button(
+                    onClick = onCancel,
+                    colors = ButtonDefaults.buttonColors(backgroundColor = ErrorMuted),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        TranslationManager.getString("action_cancel").takeIf { it != "action_cancel" } ?: "Cancel",
+                        color = ErrorText
+                    )
                 }
             }
         }

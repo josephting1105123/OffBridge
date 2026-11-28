@@ -109,7 +109,7 @@ fun FileTransferScreen(
     
     val discoveredDevices by appController.discoveredDevices.collectAsState()
     val trustedNodes by appController.trustedNodes.collectAsState()
-    val pairedDevices = discoveredDevices.filter { trustedNodes.contains(it.ip) }
+    val sendableDevices = discoveredDevices.filter { it.supportsOpenSend || trustedNodes.contains(it.ip) }
     
     val coroutineScope = rememberCoroutineScope()
     
@@ -479,7 +479,7 @@ fun FileTransferScreen(
     if (showSendToDevices) {
         SendToDevicesDialog(
             files = chosenFiles,
-            devices = pairedDevices,
+            devices = sendableDevices,
             onSend = { recipients ->
                 var firstSessionId: String? = null
                 for (recipient in recipients) {
