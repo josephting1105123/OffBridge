@@ -499,7 +499,7 @@ class FileTransferDaemon(
             clientSocket.soTimeout = 10000
             val manifestLine = Net.readLineUtf8(inputStream)
             val manifest = ManifestCodec.parse(manifestLine)
-            if (manifest.isEmpty() || manifest.any { it.second < 0L }) {
+            if (manifest.isEmpty() || manifest.any { it.second < 0L } || manifest.size != fileCount) {
                 clientSocket.close()
                 return
             }
