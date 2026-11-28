@@ -378,6 +378,9 @@
     <string name="receive_nfc_unavailable_device">NFC no está disponible en este dispositivo</string>
     <string name="receive_open_camera">Abrir Cámara</string>
     <string name="receive_scan_qr">Escanear QR</string>
+    <string name="qs_request_title">Quick Share</string>
+    <string name="qs_request_message">%1$s quiere enviarte %2$d archivo(s).</string>
+    <string name="qs_pin">PIN %1$s</string>
     <string name="receive_title">Recibir Archivos</string>
     <string name="send_to_devices_title">Enviar a Dispositivos</string>
     <string name="send_via_connected_devices">Dispositivos Conectados</string>

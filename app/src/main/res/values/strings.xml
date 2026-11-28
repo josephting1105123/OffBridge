@@ -419,6 +419,9 @@
     <string name="receive_title">Receive Files</string>
     <string name="receive_open_camera">Open Camera</string>
     <string name="receive_scan_qr">Scan QR</string>
+    <string name="qs_request_title">Quick Share</string>
+    <string name="qs_request_message">%1$s wants to send you %2$d file(s).</string>
+    <string name="qs_pin">PIN %1$s</string>
     <string name="receive_enable_nfc">Enable NFC</string>
     <string name="receive_nfc_listening">NFC Listening — tap phones together</string>
     <string name="receive_nfc_unavailable_device">NFC is not available on this device</string>

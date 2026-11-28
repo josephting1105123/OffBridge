@@ -378,6 +378,9 @@
     <string name="receive_nfc_unavailable_device">NFC tidak tersedia di perangkat ini</string>
     <string name="receive_open_camera">Buka Kamera</string>
     <string name="receive_scan_qr">Pindai QR</string>
+    <string name="qs_request_title">Quick Share</string>
+    <string name="qs_request_message">%1$s ingin mengirimi Anda %2$d file.</string>
+    <string name="qs_pin">PIN %1$s</string>
     <string name="receive_title">Terima File</string>
     <string name="send_to_devices_title">Kirim ke Perangkat</string>
     <string name="send_via_connected_devices">Perangkat Terhubung</string>
