@@ -60,6 +60,7 @@ import com.EntropicSoftwareLab.ClipboardShare.ui.modal.BackdropState
 import com.EntropicSoftwareLab.ClipboardShare.ui.modal.drawFrostedBackdrop
 import com.EntropicSoftwareLab.ClipboardShare.ui.modal.rememberFrostLayer
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -306,7 +307,7 @@ fun TutorialOverlay(
                 ) {
                     Column(modifier = Modifier.padding(24.dp)) {
                         Text(
-                            "${currentIndex + 1 + stepOffset} / $totalSteps",
+                            withOriginalDigits("${currentIndex + 1 + stepOffset} / $totalSteps"),
                             fontSize = 12.sp,
                             color = Color.Gray,
                             modifier = Modifier.padding(bottom = 8.dp),

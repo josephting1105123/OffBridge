@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.EntropicSoftwareLab.ClipboardShare.R
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 
 /** One tile in Lite's Send grid; paired tiles send on tap, unpaired tiles pair. */
 @Composable
@@ -89,7 +90,7 @@ fun DeviceSendTile(
         Spacer(Modifier.height(dimens.spaceSm))
 
         Text(
-            text = name,
+            text = withOriginalDigits(name),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textPrimary,
             maxLines = 2,

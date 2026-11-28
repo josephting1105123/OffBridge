@@ -46,6 +46,7 @@ import com.EntropicSoftwareLab.ClipboardShare.TransferHistoryManager
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppTheme
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.TabularFigures
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -311,7 +312,7 @@ private fun SendCodeDialogContent(
                 )
                 Spacer(Modifier.height(dimens.spaceMd))
                 Text(
-                    text = stringResource(R.string.open_send_code_message, deviceName, code),
+                    text = withOriginalDigits(stringResource(R.string.open_send_code_message, deviceName, code)),
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,

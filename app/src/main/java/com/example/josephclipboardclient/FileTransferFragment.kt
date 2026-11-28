@@ -59,6 +59,7 @@ import android.graphics.Rect
 import android.widget.EditText
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 
 data class TransferItem(val uri: Uri, val relativePath: String?, val isFolder: Boolean = false)
@@ -202,7 +203,6 @@ class FileTransferFragment : Fragment() {
                                 sendingIp = liteSendingIpState.value,
                                 onSendToDevice = ::sendToLiteDevice,
                                 onPairDevice = ::pairLiteDevice,
-                                onGoToPairing = { (activity as? MainActivity)?.openPairingTab() },
                                 onSendViaQr = { gateAndLaunchOffGridSend(OffGridSendActivity.PRESENTATION_QR) }
                             )
                         }
@@ -213,6 +213,7 @@ class FileTransferFragment : Fragment() {
                                 selected = mode,
                                 onSelect = ::setProSendMode,
                                 nfcEnabled = !nfcUnavailable,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                         if (mode == SendMode.LAN) {
@@ -236,7 +237,6 @@ class FileTransferFragment : Fragment() {
                                 sendingIp = liteSendingIpState.value,
                                 onSendToDevice = ::sendToLiteDevice,
                                 onPairDevice = ::pairLiteDevice,
-                                onGoToPairing = { (activity as? MainActivity)?.openPairingTab() },
                                 onSendViaQr = { gateAndLaunchOffGridSend(OffGridSendActivity.PRESENTATION_QR) },
                                 headerAction = toggle,
                                 onTransferHistory = ::openTransferHistory,

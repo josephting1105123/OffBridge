@@ -36,6 +36,7 @@ import com.EntropicSoftwareLab.ClipboardShare.R
 import com.EntropicSoftwareLab.ClipboardShare.TransferItem
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.DeviceSendTile
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 
 @Composable
 fun LiteSendScreen(
@@ -58,7 +59,6 @@ fun LiteSendScreen(
     sendingIp: String?,
     onSendToDevice: (String) -> Unit,
     onPairDevice: (ip: String, name: String) -> Unit,
-    onGoToPairing: () -> Unit,
     onSendViaQr: () -> Unit,
     headerAction: (@Composable () -> Unit)? = null,
     onTransferHistory: (() -> Unit)? = null
@@ -79,7 +79,10 @@ fun LiteSendScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 72.dp, bottom = dimens.spaceXl),
+                    .padding(
+                        top = 72.dp,
+                        bottom = if (headerAction != null) dimens.spaceMd else dimens.spaceXl
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -93,12 +96,10 @@ fun LiteSendScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     color = colors.textPrimary,
                     modifier = Modifier.weight(1f),
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (headerAction != null) {
-                    headerAction()
-                } else {
+                if (headerAction == null) {
                     val qrEnabled = selectedFiles.isNotEmpty() && sendingIp == null
                     val qrContentColor = if (qrEnabled) colors.textPrimary else colors.textSecondary
                     Row(
@@ -143,6 +144,11 @@ fun LiteSendScreen(
                     }
                 }
             }
+            if (headerAction != null) {
+                Box(Modifier.fillMaxWidth().padding(bottom = dimens.spaceXl)) {
+                    headerAction()
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -163,7 +169,7 @@ fun LiteSendScreen(
             ) {
                 if (selectionMode) {
                     Text(
-                        stringResource(R.string.format_selected_count, selectedIndices.size),
+                        withOriginalDigits(stringResource(R.string.format_selected_count, selectedIndices.size)),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                         fontWeight = FontWeight.Bold,
@@ -255,23 +261,13 @@ fun LiteSendScreen(
                                 color = colors.textSecondary,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(Modifier.height(dimens.spaceLg))
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp)
-                                    .clip(RoundedCornerShape(dimens.radiusLg))
-                                    .background(colors.green)
-                                    .clickable { onGoToPairing() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    stringResource(R.string.action_go_to_pairing),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.Black,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Spacer(Modifier.height(dimens.spaceSm))
+                            Text(
+                                stringResource(R.string.status_no_devices_found_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
                     else -> {

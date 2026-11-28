@@ -66,6 +66,7 @@ import com.EntropicSoftwareLab.ClipboardShare.sendvia.SendViaOverlay
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.SkeletonBox
 import com.EntropicSoftwareLab.ClipboardShare.ui.formatTotalSize
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialOverlay
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialPlaceholderFiles
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialPlaceholderSendVia
@@ -134,7 +135,7 @@ fun FileTransferScreen(
 
     Box(modifier = Modifier.fillMaxSize().background(colors.background)) {
         Column(modifier = Modifier.fillMaxSize().backdropSource(backdrop)) {
-            // Pinned header — send icon + title + optional header action + transfer-history button.
+            // Pinned header — send icon + title + transfer-history button; optional header action below.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -142,7 +143,7 @@ fun FileTransferScreen(
                         start = dimens.spaceXl,
                         end = dimens.spaceXl,
                         top = 96.dp,
-                        bottom = dimens.spaceXl,
+                        bottom = if (headerAction != null) dimens.spaceMd else dimens.spaceXl,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -157,10 +158,9 @@ fun FileTransferScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     color = colors.textPrimary,
                     modifier = Modifier.weight(1f),
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                headerAction?.invoke()
                 Spacer(Modifier.width(dimens.spaceSm))
                 Box(
                     modifier = Modifier
@@ -177,6 +177,15 @@ fun FileTransferScreen(
                         tint = colors.textSecondary,
                         modifier = Modifier.size(dimens.iconMd),
                     )
+                }
+            }
+            if (headerAction != null) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = dimens.spaceXl, end = dimens.spaceXl, bottom = dimens.spaceXl)
+                ) {
+                    headerAction()
                 }
             }
 
@@ -217,7 +226,7 @@ fun FileTransferScreen(
                 ) {
                     if (selectionMode) {
                         Text(
-                            stringResource(R.string.format_selected_count, selectedIndices.size),
+                            withOriginalDigits(stringResource(R.string.format_selected_count, selectedIndices.size)),
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
@@ -606,7 +615,7 @@ internal fun FilePreviewCard(
             }
             Spacer(Modifier.height(dimens.spaceXs))
             Text(
-                shortName(if (item.isFolder) folderName(context, item.uri) else displayPath),
+                withOriginalDigits(shortName(if (item.isFolder) folderName(context, item.uri) else displayPath)),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textPrimary,
                 maxLines = 2,
@@ -782,7 +791,7 @@ internal fun TotalSizeBox(totalSizeBytes: Long) {
             .padding(horizontal = dimens.spaceSm, vertical = dimens.spaceXxs),
     ) {
         Text(
-            formatTotalSize(totalSizeBytes),
+            withOriginalDigits(formatTotalSize(totalSizeBytes)),
             style = MaterialTheme.typography.labelMedium,
             color = colors.textSecondary,
             maxLines = 1,

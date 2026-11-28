@@ -16,7 +16,6 @@ import androidx.core.os.bundleOf
 import androidx.documentfile.provider.DocumentFile
 import androidx.fragment.app.Fragment
 import com.EntropicSoftwareLab.ClipboardShare.ImageThumbnails
-import com.EntropicSoftwareLab.ClipboardShare.MainActivity
 import com.EntropicSoftwareLab.ClipboardShare.R
 import com.EntropicSoftwareLab.ClipboardShare.TransferDaemon
 import com.EntropicSoftwareLab.ClipboardShare.TransferItem
@@ -172,8 +171,7 @@ class SendToDevicesFragment : Fragment() {
 
     // Compose state surfaced to SendToDevicesScreen (logic stays here; the screen is pure UI).
     private val previewsState = mutableStateOf<List<FilePreviewUi>>(emptyList())
-    // Paired devices only — feeds Pro's multi-select screen, which must only ever let you
-    // select/send to an already-paired device.
+    // Send-capable devices only (OPEN1 or paired).
     private val devicesState = mutableStateOf<List<SendDeviceUi>>(emptyList())
     private val selectedIpsState = mutableStateOf<Set<String>>(emptySet())
     private val loadingState = mutableStateOf(true)
@@ -205,9 +203,6 @@ class SendToDevicesFragment : Fragment() {
                         onToggleDevice = ::onToggleDevice,
                         onToggleSelectAll = ::onToggleSelectAll,
                         onSend = ::executeMultiDeviceTransfer,
-                        // Tab switch only: this screen stays (hidden) on the back stack with the
-                        // selection intact, so the user pairs a device and returns to send.
-                        onGoToPairing = { (activity as? MainActivity)?.openPairingTab() },
                     )
                 }
             }

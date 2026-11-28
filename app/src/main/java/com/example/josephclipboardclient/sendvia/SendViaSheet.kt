@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.EntropicSoftwareLab.ClipboardShare.R
 import com.EntropicSoftwareLab.ClipboardShare.ui.formatTotalSize
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 
 /** Transport choices delivered by [SendViaSheet]'s onChoose. */
 object SendViaChoice {
@@ -68,7 +69,7 @@ fun SendViaSheet(
             modifier = Modifier.align(Alignment.CenterHorizontally),
         )
         Text(
-            stringResource(R.string.send_via_size_selected, formatTotalSize(totalSizeBytes)),
+            withOriginalDigits(stringResource(R.string.send_via_size_selected, formatTotalSize(totalSizeBytes))),
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary,
             modifier = Modifier

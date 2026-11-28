@@ -49,6 +49,7 @@ import com.EntropicSoftwareLab.ClipboardShare.ui.components.AppCard
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.AppSecondaryButton
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.LiquidCapsuleLoader
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 import com.EntropicSoftwareLab.ClipboardShare.update.UpdateRepository
 import com.EntropicSoftwareLab.ClipboardShare.update.UpdateStatus
 import kotlinx.coroutines.delay
@@ -194,7 +195,7 @@ private fun UpdateResultCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "v$version",
+                text = withOriginalDigits("v$version"),
                 color = AppThemeTokens.colors.textPrimary,
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,

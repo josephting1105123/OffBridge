@@ -48,6 +48,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.camera.view.PreviewView
 import com.EntropicSoftwareLab.ClipboardShare.R
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 import kotlinx.coroutines.delay
 
 /**
@@ -300,7 +301,7 @@ private fun ShowCodeBlock(
                 modifier = Modifier.padding(top = dimens.spaceLg),
             )
             Text(
-                stringResource(R.string.qr_pair_expires_in, formatCountdown(remainingMs)),
+                withOriginalDigits(stringResource(R.string.qr_pair_expires_in, formatCountdown(remainingMs))),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
                 modifier = Modifier.padding(top = dimens.spaceXs),

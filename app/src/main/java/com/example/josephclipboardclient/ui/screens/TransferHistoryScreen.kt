@@ -44,6 +44,7 @@ import com.EntropicSoftwareLab.ClipboardShare.TransferRecord
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppColors
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.Dimens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 
 /** One per-file row in the transfer detail view (mirrors the old DetailFilesAdapter row). */
 data class DetailFileRow(
@@ -142,7 +143,7 @@ private fun ListView(
     // Header / selection banner
     Row(modifier = Modifier.fillMaxWidth().padding(bottom = dimens.spaceLg), verticalAlignment = Alignment.CenterVertically) {
         if (isSelectMode) {
-            Text(stringResource(R.string.format_selected_count, selectedSessionIds.size), style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, modifier = Modifier.weight(1f))
+            Text(withOriginalDigits(stringResource(R.string.format_selected_count, selectedSessionIds.size)), style = MaterialTheme.typography.titleMedium, color = colors.textPrimary, modifier = Modifier.weight(1f))
             CapsuleButton(stringResource(R.string.action_delete), filled = true, enabled = selectedSessionIds.isNotEmpty(), fill = colors.error, textColor = Color.White, onClick = onDeleteSelected)
             Spacer(Modifier.width(dimens.spaceSm))
             CapsuleButton(stringResource(R.string.action_cancel), filled = false, fill = colors.card, textColor = colors.textPrimary, onClick = { onSelectModeChange(false) })
@@ -230,9 +231,9 @@ private fun HistoryCard(
             modifier = Modifier.size(28.dp),
         )
         Column(modifier = Modifier.weight(1f).padding(start = dimens.spaceMd)) {
-            Text(rowLabel(record), style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(rowFileSummary(record), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(rowTimestamp(record), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            Text(withOriginalDigits(rowLabel(record)), style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(withOriginalDigits(rowFileSummary(record)), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(withOriginalDigits(rowTimestamp(record)), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
         }
         Text(
             statusLabel(record.status),
@@ -265,7 +266,7 @@ private fun DetailView(
         CapsuleButton(stringResource(R.string.action_delete), filled = true, fill = colors.error, textColor = Color.White, onClick = { onDeleteTransaction(record) })
     }
 
-    Text(detailSubtitle(record), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, modifier = Modifier.padding(bottom = dimens.spaceLg))
+    Text(withOriginalDigits(detailSubtitle(record)), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, modifier = Modifier.padding(bottom = dimens.spaceLg))
 
     val files = buildDetailFiles(record)
     val firstOpenIndex = files.indexOfFirst { it.showOpen }
@@ -336,11 +337,11 @@ private fun DetailFileItem(
     ) {
         // Left column: file name, slim progress bar, progress caption.
         Column(modifier = Modifier.weight(1f)) {
-            Text(row.fileName, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(withOriginalDigits(row.fileName), style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(dimens.spaceSm))
             ProgressBar(fraction = fraction, tint = Color(row.progressTint), track = colors.divider)
             Spacer(Modifier.height(dimens.spaceXs))
-            Text(progressText, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            Text(withOriginalDigits(progressText), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
         }
         // Right: Open button, vertically centred against the whole card.
         if (row.showOpen) {

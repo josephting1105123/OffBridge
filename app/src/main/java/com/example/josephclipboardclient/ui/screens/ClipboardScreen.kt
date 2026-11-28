@@ -43,6 +43,7 @@ import com.EntropicSoftwareLab.ClipboardShare.R
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.DesignModeToggle
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withInterNumerals
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 import androidx.compose.ui.graphics.vector.ImageVector
 
 @Composable
@@ -115,9 +116,10 @@ fun ClipboardScreen(
                 )
                 Spacer(Modifier.size(dimens.spaceSm))
                 Text(
-                    text = if (syncActive)
-                        stringResource(R.string.lite_clip_sync_on, pairedDeviceCount)
-                    else stringResource(R.string.lite_clip_sync_off),
+                    text = withOriginalDigits(
+                        if (syncActive) stringResource(R.string.lite_clip_sync_on, pairedDeviceCount)
+                        else stringResource(R.string.lite_clip_sync_off)
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (syncActive) colors.greenText else colors.textSecondary,
                     fontWeight = FontWeight.Medium
@@ -193,7 +195,7 @@ private fun SectionLabel(text: String, count: Int) {
                     .padding(horizontal = dimens.spaceSm, vertical = dimens.spaceXxs),
             ) {
                 Text(
-                    count.toString(),
+                    withOriginalDigits(count.toString()),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.greenText,
                     fontWeight = FontWeight.Bold
@@ -238,7 +240,7 @@ private fun LiteCopyCard(
         }
         Spacer(Modifier.size(dimens.spaceMd))
         Text(
-            entry,
+            withOriginalDigits(entry),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textPrimary,
             maxLines = 2,

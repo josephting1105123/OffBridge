@@ -56,6 +56,7 @@ import com.EntropicSoftwareLab.ClipboardShare.ui.components.BentoTile
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.DesignModeToggle
 import com.EntropicSoftwareLab.ClipboardShare.ui.components.EmptyState
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialOverlay
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialPlaceholderDevice
 import com.EntropicSoftwareLab.ClipboardShare.ui.tutorial.TutorialStep
@@ -402,7 +403,7 @@ private fun PairedDevicesDialog(pairedDevices: List<PairedDeviceUi>, onDismiss: 
                                     .background(if (device.isOnline) colors.green else colors.divider),
                             )
                             Column(modifier = Modifier.padding(start = dimens.spaceMd).weight(1f)) {
-                                Text(device.name, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+                                Text(withOriginalDigits(device.name), style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
                                 Text(
                                     stringResource(if (device.isOnline) R.string.status_online else R.string.status_offline),
                                     style = MaterialTheme.typography.bodySmall,
@@ -482,7 +483,7 @@ fun DeviceCardRow(
             modifier = Modifier.size(dimens.headerIcon).padding(end = dimens.spaceLg),
         )
         Text(
-            name,
+            withOriginalDigits(name),
             style = MaterialTheme.typography.titleMedium,
             color = colors.textPrimary,
             modifier = Modifier.weight(1f),

@@ -3,22 +3,26 @@
 package com.EntropicSoftwareLab.ClipboardShare.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
 import com.EntropicSoftwareLab.ClipboardShare.R
 
 /*
  * Type system, mirrored on the Windows client (theme/Type.kt):
- *  - Voice: EB Garamond (OFL-1.1), bundled as a variable font in res/font, on every text slot.
+ *  - Voice: text slots use EB Garamond (OFL-1.1), bundled as a variable font in res/font.
  *    Windows still uses the platform serif.
- *  - Numerals: IBM Plex Sans, bundled as a variable font in res/font and merged into numeric/data
- *    text via [TabularFigures] (tnum) so live values don't reflow as digits change width. The
- *    View-layer styles (res/values/styles.xml) also use Plex for their content text.
+ *  - Numerals: pure numeric/data text merges [TabularFigures] (IBM Plex, tnum) so live values
+ *    don't reflow as digits change width; digits that sit inside sentences keep the platform serif
+ *    (FontFamily.Serif) via the digit helper below.
  * Geist and Inter were dropped when the ramp moved to serif; neither ships any more.
  */
 val Garamond = FontFamily(
@@ -66,3 +70,18 @@ val AppTypography = Base.copy(
  * content text these numbers sit in. Merge onto any base style: `style.merge(TabularFigures)`.
  */
 val TabularFigures = TextStyle(fontFamily = PlexSans, fontFeatureSettings = "tnum")
+
+/**
+ * Keeps digits in the font they had before EB Garamond (the platform serif), so only the words
+ * change voice. Wrap any text that can contain numbers: Text(withOriginalDigits(s), ...).
+ */
+fun withOriginalDigits(text: String): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    while (i < text.length) {
+        val start = i
+        val isDigit = Character.isDigit(text[i])
+        while (i < text.length && Character.isDigit(text[i]) == isDigit) i++
+        if (isDigit) withStyle(SpanStyle(fontFamily = FontFamily.Serif)) { append(text, start, i) }
+        else append(text, start, i)
+    }
+}

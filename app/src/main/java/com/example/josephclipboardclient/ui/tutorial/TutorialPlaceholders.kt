@@ -41,6 +41,7 @@ import com.EntropicSoftwareLab.ClipboardShare.ui.formatTotalSize
 import com.EntropicSoftwareLab.ClipboardShare.ui.screens.SELECTION_BADGE_SIZE
 import com.EntropicSoftwareLab.ClipboardShare.ui.screens.SELECTION_CHECK_ICON
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 
 /** Demo total shown by the fake Send-Via sheet when no real files are queued (~1.2 GB). */
 internal const val TUTORIAL_DEMO_TOTAL_BYTES = 1_288_490_189L
@@ -105,7 +106,7 @@ fun TutorialPlaceholderSendVia(
         )
         // Total-size line mirroring the real sheet; a demo value stands in when no files are queued.
         Text(
-            stringResource(R.string.send_via_size_selected, formatTotalSize(totalSizeBytes)),
+            withOriginalDigits(stringResource(R.string.send_via_size_selected, formatTotalSize(totalSizeBytes))),
             style = MaterialTheme.typography.bodySmall,
             color = colors.textSecondary,
             modifier = Modifier

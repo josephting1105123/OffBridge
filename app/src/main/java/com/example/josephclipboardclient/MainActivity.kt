@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.fragment.app.FragmentManager
 import com.google.android.material.bottomsheet.BottomSheetBehavior
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -417,12 +418,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var lastBlurStep = -1
+
     /** Blurs the shell behind the power menu (API 31+; older devices keep the plain scrim). */
     private fun setMenuBackdropBlur(fraction: Float) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val radius = 24f * resources.displayMetrics.density * fraction.coerceIn(0f, 1f)
-        val effect = if (radius < 0.5f) null
-            else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+        val step = (fraction.coerceIn(0f, 1f) * 12).roundToInt()
+        if (step == lastBlurStep) return
+        lastBlurStep = step
+        val effect = if (step == 0) {
+            null
+        } else {
+            val radius = 24f * resources.displayMetrics.density * step / 12f
+            RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+        }
         listOf(findViewById<View>(R.id.nav_host_fragment), bottomNavView, fabMenu)
             .forEach { it.setRenderEffect(effect) }
     }

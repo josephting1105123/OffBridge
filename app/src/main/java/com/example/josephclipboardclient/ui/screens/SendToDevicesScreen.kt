@@ -50,6 +50,7 @@ import com.EntropicSoftwareLab.ClipboardShare.ui.components.SkeletonBox
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppColors
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.Dimens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 import androidx.compose.ui.graphics.ImageBitmap
 
 /** Kind of file-preview tile to render (extension-based branches, Coil-free). */
@@ -92,15 +93,12 @@ fun SendToDevicesScreen(
     onToggleDevice: (String) -> Unit,
     onToggleSelectAll: (Boolean) -> Unit,
     onSend: () -> Unit,
-    onGoToPairing: () -> Unit,
 ) {
     val colors = AppThemeTokens.colors
     val dimens = AppThemeTokens.dimens
 
     val allSelected = devices.isNotEmpty() && selectedIps.size == devices.size
     val canSend = previews.isNotEmpty() && selectedIps.isNotEmpty() && !sending
-    // No paired device online (the empty state is showing) → the bottom button becomes "Go to Pairing".
-    val isPairingMode = !loading && devices.isEmpty() && !sending
 
     Column(
         modifier = Modifier
@@ -244,8 +242,8 @@ fun SendToDevicesScreen(
                         }
                     }
                 } else if (devices.isEmpty() && !sending) {
-                    // System-Status-style empty state: no paired device is online. The "go pair"
-                    // action lives on the bottom button (it becomes "Go to Pairing"), not here.
+                    // System-Status-style empty state: no send-capable device is online (no longer points
+                    // to Pairing since sending is pairing-free on OPEN1).
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -254,8 +252,8 @@ fun SendToDevicesScreen(
                     ) {
                         EmptyState(
                             icon = ImageVector.vectorResource(R.drawable.ic_device),
-                            title = stringResource(R.string.send_no_devices_title),
-                            subtitle = stringResource(R.string.send_no_devices_hint),
+                            title = stringResource(R.string.status_no_devices_found),
+                            subtitle = stringResource(R.string.status_no_devices_found_hint),
                         )
                     }
                 } else {
@@ -281,9 +279,8 @@ fun SendToDevicesScreen(
             Spacer(Modifier.height(dimens.spaceLg))
         }
 
-        // Bottom button. In pairing mode it's an active "Go to Pairing" jump; otherwise it's the
-        // green Send action (active when items + selection present and not already sending).
-        val buttonActive = isPairingMode || canSend
+        // Bottom Send button (active when items + selection are present and not already sending).
+        val buttonActive = canSend
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -291,17 +288,11 @@ fun SendToDevicesScreen(
                 .height(64.dp)
                 .clip(RoundedCornerShape(dimens.radiusLg))
                 .background(if (buttonActive) colors.green else colors.card)
-                .clickable(enabled = buttonActive) { if (isPairingMode) onGoToPairing() else onSend() },
+                .clickable(enabled = buttonActive) { onSend() },
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                stringResource(
-                    when {
-                        isPairingMode -> R.string.action_go_to_pairing
-                        sending -> R.string.action_sending
-                        else -> R.string.action_send
-                    }
-                ),
+                stringResource(if (sending) R.string.action_sending else R.string.action_send),
                 style = MaterialTheme.typography.titleMedium,
                 color = if (buttonActive) Color.Black else colors.textSecondary,
                 fontWeight = FontWeight.Bold,
@@ -359,7 +350,7 @@ private fun FilePreviewTile(
         }
         Spacer(Modifier.height(dimens.spaceXs))
         Text(
-            preview.name,
+            withOriginalDigits(preview.name),
             style = MaterialTheme.typography.bodySmall,
             color = colors.textPrimary,
             maxLines = 2,
@@ -403,7 +394,7 @@ private fun SelectableDeviceCard(
             modifier = Modifier.size(dimens.headerIcon).padding(end = dimens.spaceLg),
         )
         Text(
-            device.name,
+            withOriginalDigits(device.name),
             style = MaterialTheme.typography.titleMedium,
             color = colors.textPrimary,
             modifier = Modifier.weight(1f),

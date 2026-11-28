@@ -76,6 +76,7 @@ fun SendModeToggle(
             )
             Box(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxHeight()
                     .alpha(if (enabled) 1f else 0.4f)
                     .clip(segmentShape)

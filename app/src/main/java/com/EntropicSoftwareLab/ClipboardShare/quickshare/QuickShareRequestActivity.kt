@@ -49,6 +49,7 @@ import com.EntropicSoftwareLab.ClipboardShare.ui.components.AppDestructiveButton
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppTheme
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.TabularFigures
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -309,7 +310,7 @@ private fun QuickShareRequestDialog(
                 )
                 Spacer(Modifier.height(AppThemeTokens.dimens.spaceSm))
                 Text(
-                    text = stringResource(R.string.qs_request_message, offer.senderName, offer.files.size),
+                    text = withOriginalDigits(stringResource(R.string.qs_request_message, offer.senderName, offer.files.size)),
                     style = MaterialTheme.typography.bodyLarge,
                     color = AppThemeTokens.colors.textSecondary,
                     textAlign = TextAlign.Center,

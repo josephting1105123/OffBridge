@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.EntropicSoftwareLab.ClipboardShare.ui.theme.AppThemeTokens
+import com.EntropicSoftwareLab.ClipboardShare.ui.theme.withOriginalDigits
 
 /**
  * Modular bento tile — an accent icon chip over a big [value] and a small [label]. Sits in a
@@ -54,7 +55,7 @@ fun BentoTile(
             Spacer(Modifier.height(AppThemeTokens.dimens.spaceMd))
         }
         Text(
-            text = value,
+            text = withOriginalDigits(value),
             style = MaterialTheme.typography.titleMedium,
             color = valueColor,
             maxLines = 1,
