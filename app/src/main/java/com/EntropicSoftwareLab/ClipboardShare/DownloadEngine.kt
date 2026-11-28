@@ -6,6 +6,7 @@ import com.EntropicSoftwareLab.ClipboardShare.transport.SocketConnection
 import com.EntropicSoftwareLab.ClipboardShare.transport.SessionCrypto
 import com.EntropicSoftwareLab.ClipboardShare.transport.OffGridResumeAuth
 import com.EntropicSoftwareLab.ClipboardShare.transport.OffGridHandshake
+import com.EntropicSoftwareLab.ClipboardShare.transport.OpenSendCrypto
 import com.EntropicSoftwareLab.ClipboardShare.transport.TransportDiag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -397,6 +398,10 @@ object DownloadEngine {
                 e.printStackTrace()
                 if (session.isCancelled) {
                     TransferHistoryManager.updateStatus(context, session.sessionId, "cancelled", session.currentFileIndex, session.currentOffset)
+                } else if (session.openAuthKey != null) {
+                    session.isCancelled = true
+                    TransferDaemon.removeActiveSession(session.sessionId)
+                    TransferHistoryManager.updateStatus(context, session.sessionId, "cancelled", session.currentFileIndex, session.currentOffset)
                 } else {
                     session.isPaused = true
                     session.lastUpdated = System.currentTimeMillis()
@@ -671,6 +676,7 @@ object DownloadEngine {
 
     fun resumeIncomingTransfer(context: Context, sessionId: String) {
         val session = TransferDaemon.activeSessions[sessionId] ?: return
+        if (session.openAuthKey != null) return
         // Atomic claim of the paused state (same latch pattern as acceptOffer): a manual Resume tap
         // racing a scheduled auto-resume could both pass a plain check and spawn two download
         // coroutines appending into the same .part.
@@ -836,31 +842,48 @@ object DownloadEngine {
         TransferDaemon.daemonScope.launch(Dispatchers.IO) {
             var socket: Socket? = null
             try {
-                val fileKey = TransferKeys.fileKeyIfAead(context, session.targetIp)
-                if (fileKey != null) session.fileGcmNegotiated = true
-                // Choose the v2 FileSeal flag only when BOTH peers advertise FGCM2 (our own cap is
-                // implicit; the peer's is discovered). Otherwise fall back to the v1 "fgcm" flag. TOFU-
-                // pinned so a later FGCM2-strip forcing v1 is blocked (XP-DEF-01); throws on downgrade.
-                val useV2 = TransferKeys.useFileV2(context, session.targetIp, fileKey != null)
-                if (useV2) session.fileV2Negotiated = true
-                // Bounded connect so an unreachable sender fails fast instead of hanging on the OS
-                // default SYN timeout; mirrors Net.sendBytes.
-                socket = Socket().apply { connect(InetSocketAddress(session.targetIp, Ports.FILE_TRANSFER), 8000) }
-                socket.soTimeout = 10000
-                // SocketConnection (not a raw getOutputStream()/getInputStream() pair) so the
-                // AUTH2R challenge peek below and executeDownloadStream share the SAME
-                // PushbackInputStream — see answerAcceptChallengeIfExpected's doc for why.
-                val connection = SocketConnection(socket)
-                val outStream = connection.output
-                // Request authenticated (FileSeal) file bytes when both peers support it; "fgcm"/"fgcm2"
-                // tells the sender to seal (v1/v2). Legacy senders ignore the extra field and stream plaintext.
-                val fgcmFlag = if (useV2) "fgcm2" else "fgcm"
-                val acceptCmd = if (fileKey != null) "ACCEPT_OFFER|${session.sessionId}|$fgcmFlag\n" else "ACCEPT_OFFER|${session.sessionId}\n"
-                outStream.write(acceptCmd.toByteArray(Charsets.UTF_8))
-                outStream.flush()
+                val openSealKey = session.openSealKey
+                val openAuthKey = session.openAuthKey
+                if (openSealKey != null && openAuthKey != null) {
+                    socket = Socket().apply { connect(InetSocketAddress(session.targetIp, Ports.FILE_TRANSFER), 8000) }
+                    socket.soTimeout = 10000
+                    val connection = SocketConnection(socket)
+                    val outStream = connection.output
+                    val proofB64 = android.util.Base64.encodeToString(
+                        OpenSendCrypto.acceptProof(openAuthKey, session.sessionId),
+                        android.util.Base64.NO_WRAP
+                    )
+                    val acceptCmd = "ACCEPT_OFFER|${session.sessionId}|open|$proofB64\n"
+                    outStream.write(acceptCmd.toByteArray(Charsets.UTF_8))
+                    outStream.flush()
+                    executeDownloadStream(context, connection, session, openSealKey)
+                } else {
+                    val fileKey = TransferKeys.fileKeyIfAead(context, session.targetIp)
+                    if (fileKey != null) session.fileGcmNegotiated = true
+                    // Choose the v2 FileSeal flag only when BOTH peers advertise FGCM2 (our own cap is
+                    // implicit; the peer's is discovered). Otherwise fall back to the v1 "fgcm" flag. TOFU-
+                    // pinned so a later FGCM2-strip forcing v1 is blocked (XP-DEF-01); throws on downgrade.
+                    val useV2 = TransferKeys.useFileV2(context, session.targetIp, fileKey != null)
+                    if (useV2) session.fileV2Negotiated = true
+                    // Bounded connect so an unreachable sender fails fast instead of hanging on the OS
+                    // default SYN timeout; mirrors Net.sendBytes.
+                    socket = Socket().apply { connect(InetSocketAddress(session.targetIp, Ports.FILE_TRANSFER), 8000) }
+                    socket.soTimeout = 10000
+                    // SocketConnection (not a raw getOutputStream()/getInputStream() pair) so the
+                    // AUTH2R challenge peek below and executeDownloadStream share the SAME
+                    // PushbackInputStream — see answerAcceptChallengeIfExpected's doc for why.
+                    val connection = SocketConnection(socket)
+                    val outStream = connection.output
+                    // Request authenticated (FileSeal) file bytes when both peers support it; "fgcm"/"fgcm2"
+                    // tells the sender to seal (v1/v2). Legacy senders ignore the extra field and stream plaintext.
+                    val fgcmFlag = if (useV2) "fgcm2" else "fgcm"
+                    val acceptCmd = if (fileKey != null) "ACCEPT_OFFER|${session.sessionId}|$fgcmFlag\n" else "ACCEPT_OFFER|${session.sessionId}\n"
+                    outStream.write(acceptCmd.toByteArray(Charsets.UTF_8))
+                    outStream.flush()
 
-                answerAcceptChallengeIfExpected(context, connection, session.targetIp)
-                executeDownloadStream(context, connection, session, fileKey)
+                    answerAcceptChallengeIfExpected(context, connection, session.targetIp)
+                    executeDownloadStream(context, connection, session, fileKey)
+                }
             } catch (e: DowngradeBlockedException) {
                 // The sender's FileSeal capability vanished after a prior sealed transfer — refuse the
                 // bytes in the clear. Terminal (cancelled), not paused, so we don't auto-retry into it.
@@ -875,11 +898,17 @@ object DownloadEngine {
                 if (e is CancellationException) throw e
                 e.printStackTrace()
                 try { socket?.close() } catch (_: Exception) {}
-                session.isPaused = true
-                TransferHistoryManager.updateStatus(context, sessionId, "paused", session.currentFileIndex, session.currentOffset)
-                // A momentary failure on the initial accept-connect auto-retries (bounded + backed off)
-                // before the transfer is left paused for a manual resume.
-                TransferDaemon.scheduleAutoResume(context, session)
+                if (session.openAuthKey != null) {
+                    session.isCancelled = true
+                    TransferDaemon.removeActiveSession(sessionId)
+                    TransferHistoryManager.updateStatus(context, sessionId, "cancelled", session.currentFileIndex, session.currentOffset)
+                } else {
+                    session.isPaused = true
+                    TransferHistoryManager.updateStatus(context, sessionId, "paused", session.currentFileIndex, session.currentOffset)
+                    // A momentary failure on the initial accept-connect auto-retries (bounded + backed off)
+                    // before the transfer is left paused for a manual resume.
+                    TransferDaemon.scheduleAutoResume(context, session)
+                }
             }
         }
     }

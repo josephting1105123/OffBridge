@@ -12,6 +12,7 @@ import com.EntropicSoftwareLab.ClipboardShare.TransferItem
 import com.EntropicSoftwareLab.ClipboardShare.TransferRecord
 import com.EntropicSoftwareLab.ClipboardShare.TransferSession
 import com.EntropicSoftwareLab.ClipboardShare.TransferUtils
+import com.EntropicSoftwareLab.ClipboardShare.transport.OpenSendCrypto
 import com.EntropicSoftwareLab.ClipboardShare.ui.screens.SendDeviceUi
 import java.net.Socket
 
@@ -84,6 +85,8 @@ object LanOfferSender {
 
         var hasFailures = false
         for ((sessionId, targetIp, targetName, session) in offers) {
+            val peer = TransferDaemon.discoveredNodes[targetIp]
+            val isOpenAttempt = peer?.supportsOpenSend == true
 
             try {
                 // Bounded connect (mirrors DownloadEngine's resume path): the 2-arg Socket
@@ -93,47 +96,99 @@ object LanOfferSender {
                 Socket().use { fileSocket ->
                     fileSocket.connect(java.net.InetSocketAddress(targetIp, Ports.FILE_TRANSFER), 8000)
                     val outStream = fileSocket.getOutputStream()
-                    val offerHeader = "OFFER|$sessionId|${TransferDaemon.customDeviceName}|${expandedItems.size}\n"
                     var manifestStr = "MANIFEST|"
                     for (manifestItem in manifestList) {
                         manifestStr += "${manifestItem.first}:${manifestItem.second}|"
                     }
                     manifestStr += "\n"
 
-                    outStream.write(offerHeader.toByteArray(Charsets.UTF_8))
-                    outStream.write(manifestStr.toByteArray(Charsets.UTF_8))
-                    outStream.flush()
+                    if (isOpenAttempt) {
+                        val kp = OpenSendCrypto.newKeyPair()
+                        val myPub = OpenSendCrypto.encodePub(kp.public)
+                        val safeName = TransferDaemon.customDeviceName.replace('|', '/').replace('\n', '/')
+                        val commitB64 = Base64.encodeToString(OpenSendCrypto.commit(myPub), Base64.NO_WRAP)
+                        val offerHeader = "OFFER_OPEN|$sessionId|$safeName|${expandedItems.size}|$commitB64\n"
 
-                    // Wait for the receiver's next line (shared size-capped reader — the old
-                    // hand-rolled loop had no byte cap, AND-24).
-                    fileSocket.soTimeout = 10000
-                    val inStream = fileSocket.getInputStream()
-                    var response = com.EntropicSoftwareLab.ClipboardShare.TransferUtils.readUntilNewline(inStream)
-
-                    // AUTH2: a new receiver may challenge us to prove we hold the shared pairing key
-                    // before it shows its incoming-file popup. Answer with HMAC-SHA256(pairingKey,
-                    // nonce), then read the real OFFER_RECEIVED. An old receiver sends OFFER_RECEIVED
-                    // directly and we fall straight through — so we tolerate BOTH sequences without
-                    // depending on the peer's advertised caps.
-                    if (response.startsWith("OFFER_CHALLENGE|")) {
-                        val nonce = Base64.decode(response.removePrefix("OFFER_CHALLENGE|"), Base64.NO_WRAP)
-                        val pairingKey = SecurityVault.getKeyForNode(appContext, targetIp)
-                            ?: throw Exception("No pairing key to answer OFFER_CHALLENGE for $targetIp")
-                        val proof = com.EntropicSoftwareLab.ClipboardShare.transport.SessionCrypto.hmacSha256(pairingKey, nonce)
-                        outStream.write("OFFER_PROOF|${android.util.Base64.encodeToString(proof, android.util.Base64.NO_WRAP)}\n".toByteArray(Charsets.UTF_8))
+                        outStream.write(offerHeader.toByteArray(Charsets.UTF_8))
+                        outStream.write(manifestStr.toByteArray(Charsets.UTF_8))
                         outStream.flush()
-                        response = com.EntropicSoftwareLab.ClipboardShare.TransferUtils.readUntilNewline(inStream)
-                    }
 
-                    if (response != "OFFER_RECEIVED") {
-                        throw Exception("Receiver did not acknowledge offer")
-                    }
+                        fileSocket.soTimeout = 10000
+                        val inStream = fileSocket.getInputStream()
+                        val keyLine = TransferUtils.readUntilNewline(inStream)
+                        val receiverPubBytes = if (keyLine.startsWith("OPEN_KEY|")) {
+                            try { Base64.decode(keyLine.removePrefix("OPEN_KEY|"), Base64.NO_WRAP) } catch (_: Exception) { null }
+                        } else null
+                        val receiverPub = receiverPubBytes?.let { OpenSendCrypto.decodePub(it) }
+                            ?: throw Exception("OPEN: bad OPEN_KEY from $targetIp")
 
-                    // Stop here. Receiver will connect back with ACCEPT_OFFER or DECLINE_OFFER.
+                        val keys = OpenSendCrypto.derive(kp.private, receiverPub, sessionId, myPub, receiverPubBytes)
+                        session.openSealKey = keys.sealKey
+                        session.openCode = keys.code
+                        session.fileGcmNegotiated = true
+                        session.fileV2Negotiated = true
+                        session.openAuthKey = keys.authKey
+
+                        val revealLine = "OPEN_REVEAL|${Base64.encodeToString(myPub, Base64.NO_WRAP)}\n"
+                        outStream.write(revealLine.toByteArray(Charsets.UTF_8))
+                        outStream.flush()
+
+                        val ack = TransferUtils.readUntilNewline(inStream)
+                        if (ack != "OFFER_RECEIVED") {
+                            throw Exception("Receiver did not acknowledge offer")
+                        }
+
+                        val awaitingAccept = synchronized(session) {
+                            if (session.sendGeneration.get() == 0 && !session.isCancelled && TransferDaemon.activeSessions[sessionId] === session) {
+                                session.isPaused = true
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (awaitingAccept) {
+                            SendCodeActivity.show(appContext, sessionId, targetName, keys.code)
+                        }
+                    } else {
+                        val offerHeader = "OFFER|$sessionId|${TransferDaemon.customDeviceName}|${expandedItems.size}\n"
+
+                        outStream.write(offerHeader.toByteArray(Charsets.UTF_8))
+                        outStream.write(manifestStr.toByteArray(Charsets.UTF_8))
+                        outStream.flush()
+
+                        // Wait for the receiver's next line (shared size-capped reader — the old
+                        // hand-rolled loop had no byte cap, AND-24).
+                        fileSocket.soTimeout = 10000
+                        val inStream = fileSocket.getInputStream()
+                        var response = com.EntropicSoftwareLab.ClipboardShare.TransferUtils.readUntilNewline(inStream)
+
+                        // AUTH2: a new receiver may challenge us to prove we hold the shared pairing key
+                        // before it shows its incoming-file popup. Answer with HMAC-SHA256(pairingKey,
+                        // nonce), then read the real OFFER_RECEIVED. An old receiver sends OFFER_RECEIVED
+                        // directly and we fall straight through — so we tolerate BOTH sequences without
+                        // depending on the peer's advertised caps.
+                        if (response.startsWith("OFFER_CHALLENGE|")) {
+                            val nonce = Base64.decode(response.removePrefix("OFFER_CHALLENGE|"), Base64.NO_WRAP)
+                            val pairingKey = SecurityVault.getKeyForNode(appContext, targetIp)
+                                ?: throw Exception("No pairing key to answer OFFER_CHALLENGE for $targetIp")
+                            val proof = com.EntropicSoftwareLab.ClipboardShare.transport.SessionCrypto.hmacSha256(pairingKey, nonce)
+                            outStream.write("OFFER_PROOF|${android.util.Base64.encodeToString(proof, android.util.Base64.NO_WRAP)}\n".toByteArray(Charsets.UTF_8))
+                            outStream.flush()
+                            response = com.EntropicSoftwareLab.ClipboardShare.TransferUtils.readUntilNewline(inStream)
+                        }
+
+                        if (response != "OFFER_RECEIVED") {
+                            throw Exception("Receiver did not acknowledge offer")
+                        }
+
+                        // Stop here. Receiver will connect back with ACCEPT_OFFER or DECLINE_OFFER.
+                    }
                 }
 
-                // Keep session paused so the loop doesn't kill it and it waits for Accept
-                session.isPaused = true
+                if (!isOpenAttempt) {
+                    // Keep session paused so the loop doesn't kill it and it waits for Accept
+                    session.isPaused = true
+                }
 
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -144,23 +199,42 @@ object LanOfferSender {
                 // challenge (missing key for the targeted IP) vs a plain connect timeout.
                 Log.w("OffBridgeXfer", "OFFER to $targetName ($targetIp) failed: ${e.message}", e)
                 hasFailures = true
-                // Keep the session alive and mark as paused so receiver can reconnect
-                session.isPaused = true
-                session.lastUpdated = System.currentTimeMillis()
-                TransferHistoryManager.addRecord(appContext, TransferRecord(
-                    sessionId = sessionId,
-                    deviceName = targetName,
-                    direction = "outgoing",
-                    fileNames = manifestList.map { TransferUtils.manifestDisplayLeaf(it.first) },
-                    totalBytes = manifestList.sumOf { it.second },
-                    timestamp = System.currentTimeMillis(),
-                    status = "paused",
-                    filesCompleted = session.currentFileIndex,
-                    totalFiles = expandedItems.size,
-                    fileSizes = manifestList.map { it.second },
-                    currentFileOffset = session.currentOffset,
-                    transport = "lan"
-                ))
+                if (isOpenAttempt) {
+                    session.isCancelled = true
+                    TransferDaemon.removeActiveSession(sessionId)
+                    TransferHistoryManager.addRecord(appContext, TransferRecord(
+                        sessionId = sessionId,
+                        deviceName = targetName,
+                        direction = "outgoing",
+                        fileNames = manifestList.map { TransferUtils.manifestDisplayLeaf(it.first) },
+                        totalBytes = manifestList.sumOf { it.second },
+                        timestamp = System.currentTimeMillis(),
+                        status = "cancelled",
+                        filesCompleted = session.currentFileIndex,
+                        totalFiles = expandedItems.size,
+                        fileSizes = manifestList.map { it.second },
+                        currentFileOffset = session.currentOffset,
+                        transport = "lan"
+                    ))
+                } else {
+                    // Keep the session alive and mark as paused so receiver can reconnect
+                    session.isPaused = true
+                    session.lastUpdated = System.currentTimeMillis()
+                    TransferHistoryManager.addRecord(appContext, TransferRecord(
+                        sessionId = sessionId,
+                        deviceName = targetName,
+                        direction = "outgoing",
+                        fileNames = manifestList.map { TransferUtils.manifestDisplayLeaf(it.first) },
+                        totalBytes = manifestList.sumOf { it.second },
+                        timestamp = System.currentTimeMillis(),
+                        status = "paused",
+                        filesCompleted = session.currentFileIndex,
+                        totalFiles = expandedItems.size,
+                        fileSizes = manifestList.map { it.second },
+                        currentFileOffset = session.currentOffset,
+                        transport = "lan"
+                    ))
+                }
             }
         }
 
@@ -168,10 +242,13 @@ object LanOfferSender {
     }
 }
 
-fun DiscoveredDevice.toSendDeviceUi(context: Context): SendDeviceUi =
-    SendDeviceUi(
+fun DiscoveredDevice.toSendDeviceUi(context: Context): SendDeviceUi {
+    val paired = SecurityVault.getKeyForNode(context, ip) != null
+    return SendDeviceUi(
         ip = ip,
         name = name,
         isWindows = os.equals("Windows", ignoreCase = true),
-        isPaired = SecurityVault.getKeyForNode(context, ip) != null
+        isPaired = paired,
+        canSend = supportsOpenSend || paired,
     )
+}

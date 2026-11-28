@@ -270,6 +270,9 @@
     <string name="title_transaction_details">Детали транзакции</string>
     <string name="nav_send">Отправить</string>
     <string name="nav_pairing">Сопряжение</string>
+    <string name="open_send_code_title">Проверьте код</string>
+    <string name="open_send_code_message">Убедитесь, что на %1$s показан код %2$s, и примите передачу там.</string>
+    <string name="open_receive_code_message">Принимайте, только если на %1$s показан этот код: %2$s</string>
     <string name="nav_clipboard">Буфер обмена</string>
     <string name="transfer_history_title">История передач</string>
     <string name="format_to_device">Кому: %s</string>

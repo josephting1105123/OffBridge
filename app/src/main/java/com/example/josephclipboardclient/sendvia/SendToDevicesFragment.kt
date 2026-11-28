@@ -309,14 +309,13 @@ class SendToDevicesFragment : Fragment() {
         }
         if (!firstPollDone) return
 
-        // Resolve isPaired once per device (toSendDeviceUi calls getKeyForNode) and keep paired only.
-        val pairedUi = sortedNodes.map { it.toSendDeviceUi(requireContext()) }.filter { it.isPaired }
-        devicesState.value = pairedUi
+        // Resolve isPaired/canSend once per device and keep send-capable (OPEN1 or paired) targets.
+        val sendableUi = sortedNodes.map { it.toSendDeviceUi(requireContext()) }.filter { it.canSend }
+        devicesState.value = sendableUi
 
-        // Prune the multi-select set to devices that are still discovered AND still paired, so a node
-        // that goes offline — or loses its pairing mid-session while staying online — can't linger in
-        // the selection and be sent to. validIps must be the paired set, not all discovered nodes.
-        val validIps = pairedUi.map { it.ip }.toSet()
+        // Prune the multi-select set to devices that are still discovered AND still sendable, so a node
+        // that goes offline — or loses send capability mid-session — can't linger in the selection.
+        val validIps = sendableUi.map { it.ip }.toSet()
         if (selectedTargetIps.retainAll(validIps)) {
             selectedIpsState.value = selectedTargetIps.toSet()
         }

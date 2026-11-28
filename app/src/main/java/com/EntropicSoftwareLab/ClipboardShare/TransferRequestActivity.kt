@@ -8,10 +8,20 @@ import androidx.appcompat.app.AppCompatActivity
 import com.EntropicSoftwareLab.ClipboardShare.R
 import android.app.NotificationManager
 import android.content.Context
+import android.graphics.Typeface
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.MetricAffectingSpan
 import android.view.View
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.res.ResourcesCompat
 
 class TransferRequestActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_CODE = "OPEN_CODE"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,10 +51,45 @@ class TransferRequestActivity : AppCompatActivity() {
         findViewById<View>(R.id.incomingRequestLayer).visibility = View.VISIBLE
 
         val tvIncomingDeviceName = findViewById<TextView>(R.id.tvIncomingDeviceName)
+        val tvIncomingCode = findViewById<TextView>(R.id.tvIncomingCode)
         val btnAccept = findViewById<Button>(R.id.btnAcceptTransfer)
         val btnDecline = findViewById<Button>(R.id.btnDeclineTransfer)
 
         tvIncomingDeviceName.text = getString(R.string.transfer_incoming_from, senderName, totalFiles)
+
+        val openCode = intent.getStringExtra(EXTRA_CODE)
+        if (!openCode.isNullOrEmpty()) {
+            val plexFace = ResourcesCompat.getFont(this, R.font.ibm_plex_sans_variable)
+            val codeTypeface = if (plexFace != null) {
+                Typeface.create(plexFace, Typeface.BOLD)
+            } else {
+                Typeface.DEFAULT_BOLD
+            }
+            val fullMsg = getString(R.string.open_receive_code_message, senderName, openCode)
+            val spannable = SpannableString(fullMsg)
+            val codeIndex = fullMsg.lastIndexOf(openCode)
+            if (codeIndex >= 0) {
+                spannable.setSpan(
+                    object : MetricAffectingSpan() {
+                        override fun updateDrawState(tp: TextPaint) { applyCodeStyle(tp) }
+                        override fun updateMeasureState(tp: TextPaint) { applyCodeStyle(tp) }
+                        private fun applyCodeStyle(tp: TextPaint) {
+                            tp.typeface = codeTypeface
+                            tp.fontFeatureSettings = "tnum"
+                            tp.letterSpacing = 0.2f
+                        }
+                    },
+                    codeIndex,
+                    codeIndex + openCode.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            tvIncomingCode.fontFeatureSettings = "tnum"
+            tvIncomingCode.text = spannable
+            tvIncomingCode.visibility = View.VISIBLE
+        } else {
+            tvIncomingCode.visibility = View.GONE
+        }
 
         val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.cancel(sessionId.hashCode())

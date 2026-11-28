@@ -257,6 +257,9 @@
     <string name="title_transaction_details">交易詳情</string>
     <string name="nav_send">傳送</string>
     <string name="nav_pairing">配對</string>
+    <string name="open_send_code_title">核對驗證碼</string>
+    <string name="open_send_code_message">請確認 %1$s 顯示 %2$s，然後在對方裝置上接受。</string>
+    <string name="open_receive_code_message">僅當 %1$s 顯示此驗證碼時接受：%2$s</string>
     <string name="nav_clipboard">剪貼簿</string>
     <string name="transfer_history_title">傳輸歷史記錄</string>
     <string name="format_to_device">至：%s</string>

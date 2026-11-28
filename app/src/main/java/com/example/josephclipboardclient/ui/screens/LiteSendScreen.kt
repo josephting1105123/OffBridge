@@ -289,7 +289,7 @@ fun LiteSendScreen(
                                     DeviceSendTile(
                                         name = d.name,
                                         isWindows = d.isWindows,
-                                        isPaired = d.isPaired,
+                                        isPaired = d.canSend,
                                         isSending = sendingIp == d.ip,
                                         sendEnabled = selectedFiles.isNotEmpty() && sendingIp == null,
                                         onPair = { onPairDevice(d.ip, d.name) },

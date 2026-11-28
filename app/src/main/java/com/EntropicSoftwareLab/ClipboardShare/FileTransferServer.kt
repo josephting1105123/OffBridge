@@ -5,8 +5,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import com.EntropicSoftwareLab.ClipboardShare.sendvia.SendCodeActivity
 import com.EntropicSoftwareLab.ClipboardShare.transport.DowngradePolicy
 import com.EntropicSoftwareLab.ClipboardShare.transport.OffGridResumeAuth
+import com.EntropicSoftwareLab.ClipboardShare.transport.OpenSendCrypto
 import com.EntropicSoftwareLab.ClipboardShare.transport.SessionCrypto
 import com.EntropicSoftwareLab.ClipboardShare.transport.SocketConnection
 import com.EntropicSoftwareLab.ClipboardShare.transport.OffGridHandshake
@@ -105,8 +107,21 @@ object FileTransferServer {
             // Trust gate: only paired devices may push files / drive session control over the LAN
             // — same check ClipboardService uses for clipboard pushes. Closes the "any host on the
             // network can push files" hole. (Off-grid P2P_HELLO and off-grid resume are exempt above.)
+            // OPEN1 (`OFFER_OPEN|` and session-scoped `ACCEPT_OFFER|`/`DECLINE_OFFER|`/`CANCEL_TRANSFER|`
+            // from the session's `targetIp`) is also exempt here and gated by discoverability, rate
+            // limits, and its own ECDH/HMAC proof instead.
             val senderIp = (socket.remoteSocketAddress as? java.net.InetSocketAddress)?.address?.hostAddress ?: ""
-            if (!isOffGridResume && (senderIp.isEmpty() || SecurityVault.getKeyForNode(context, senderIp) == null)) {
+            val isOpenOffer = batchHeader.startsWith("OFFER_OPEN|")
+            val isOpenControl = run {
+                val p = batchHeader.split('|')
+                val s = p.getOrNull(1)?.let { TransferDaemon.activeSessions[it] }
+                s != null && s.openAuthKey != null && s.targetIp == senderIp && when {
+                    batchHeader.startsWith("ACCEPT_OFFER|") || batchHeader.startsWith("DECLINE_OFFER|") -> !s.isIncoming
+                    batchHeader.startsWith("CANCEL_TRANSFER|") -> true
+                    else -> false
+                }
+            }
+            if (!isOffGridResume && !isOpenOffer && !isOpenControl && (senderIp.isEmpty() || SecurityVault.getKeyForNode(context, senderIp) == null)) {
                 // If the trace shows this during an off-grid send, the receiver's HELLO arrived
                 // garbled/partial (didn't match "P2P_HELLO|") and got caught by the LAN trust gate.
                 TransportDiag.log("TX: incoming '${batchHeader.take(16)}' from $senderIp blocked — not a paired LAN node")
@@ -116,6 +131,11 @@ object FileTransferServer {
 
             if (batchHeader.startsWith("RESUME_REQUEST|")) {
                 val parts = batchHeader.split('|')
+                val resumeSessionId = parts.getOrNull(1)
+                if (resumeSessionId != null && TransferDaemon.activeSessions[resumeSessionId]?.openAuthKey != null) {
+                    socket.close()
+                    return
+                }
                 if (parts.size >= 4) {
                     val sessionId = parts[1]
                     // Network-supplied tokens: parse defensively so malformed input aborts
@@ -247,49 +267,78 @@ object FileTransferServer {
                     val sessionId = parts[1]
                     val session = TransferDaemon.activeSessions[sessionId]
                     if (session != null && !session.isIncoming) {
-                        if (!performAcceptAuth2Challenge(context, socket, inputStream, senderIp)) { socket.close(); return }
-                        session.isPaused = false
-                        // Receiver appended "fgcm" ⇒ seal the bulk stream with FileSeal under the shared
-                        // pairing key (the trust gate above guarantees we hold it). Absent ⇒ plaintext,
-                        // unless we'd previously sealed for this peer (pin) → refuse the downgrade.
-                        // Both "fgcm" and "fgcm2" request an authenticated stream; "fgcm2" additionally
-                        // selects the v2 FileSeal (per-session key + session/file-bound AAD).
-                        val acceptFlags = parts.drop(2)
-                        val useV2: Boolean
-                        val fileKey = try {
-                            val key = TransferKeys.senderFileKey(context, senderIp, acceptFlags.contains("fgcm") || acceptFlags.contains("fgcm2"))
-                            // Gate v2 by the same TOFU pin the receiver enforces: a v2-pinned peer whose
-                            // ACCEPT stripped "fgcm2"→"fgcm" is a downgrade → throw, not seal v1 silently.
-                            useV2 = TransferKeys.senderUseFileV2(context, senderIp, acceptFlags.contains("fgcm2"))
-                            key
-                        } catch (e: DowngradeBlockedException) {
-                            TransportDiag.log("TX: $e — refusing plaintext stream")
-                            socket.close(); return
-                        }
-                        val myGen = session.sendGeneration.incrementAndGet()
-                        TransferHistoryManager.updateStatus(context, sessionId, "transferring")
+                        fun launchAcceptedUpload(fileKey: ByteArray?, useV2: Boolean, preGen: Int? = null) {
+                            val myGen = preGen ?: session.sendGeneration.incrementAndGet()
+                            TransferHistoryManager.updateStatus(context, sessionId, "transferring")
 
-                        TransferDaemon.daemonScope.launch(Dispatchers.IO) {
-                            try {
-                                val outStream = socket.getOutputStream()
-                                // Expose the live socket so a CANCEL_TRANSFER can close it and unblock a
-                                // write stuck on a dead link (rather than waiting out the TCP timeout).
-                                session.activeSendSocket = socket
-                                UploadEngine.streamSessionFiles(context, session, outStream, fileKey, myGen, useV2)
-                                TransferDaemon.removeActiveSession(sessionId)
-                                TransferHistoryManager.updateStatus(context, sessionId, "completed", session.fileUris.size)
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                                if (session.isCancelled) {
-                                    TransferHistoryManager.updateStatus(context, sessionId, "cancelled", session.currentFileIndex, session.currentOffset)
-                                } else if (session.sendGeneration.get() == myGen) {
-                                    session.isPaused = true
-                                    TransferHistoryManager.updateStatus(context, sessionId, "paused", session.currentFileIndex, session.currentOffset)
+                            TransferDaemon.daemonScope.launch(Dispatchers.IO) {
+                                try {
+                                    val outStream = socket.getOutputStream()
+                                    // Expose the live socket so a CANCEL_TRANSFER can close it and unblock a
+                                    // write stuck on a dead link (rather than waiting out the TCP timeout).
+                                    session.activeSendSocket = socket
+                                    UploadEngine.streamSessionFiles(context, session, outStream, fileKey, myGen, useV2)
+                                    TransferDaemon.removeActiveSession(sessionId)
+                                    TransferHistoryManager.updateStatus(context, sessionId, "completed", session.fileUris.size)
+                                } catch (e: Exception) {
+                                    e.printStackTrace()
+                                    if (session.isCancelled) {
+                                        TransferHistoryManager.updateStatus(context, sessionId, "cancelled", session.currentFileIndex, session.currentOffset)
+                                    } else if (session.sendGeneration.get() == myGen) {
+                                        if (session.openAuthKey != null) {
+                                            session.isCancelled = true
+                                            TransferDaemon.removeActiveSession(sessionId)
+                                            TransferHistoryManager.updateStatus(context, sessionId, "cancelled", session.currentFileIndex, session.currentOffset)
+                                        } else {
+                                            session.isPaused = true
+                                            TransferHistoryManager.updateStatus(context, sessionId, "paused", session.currentFileIndex, session.currentOffset)
+                                        }
+                                    }
+                                } finally {
+                                    if (session.activeSendSocket === socket) session.activeSendSocket = null
+                                    try { socket.close() } catch(e:Exception){}
                                 }
-                            } finally {
-                                if (session.activeSendSocket === socket) session.activeSendSocket = null
-                                try { socket.close() } catch(e:Exception){}
                             }
+                        }
+
+                        val openAuthKey = session.openAuthKey
+                        if (openAuthKey != null) {
+                            val proof = if (senderIp == session.targetIp && parts.size >= 4 && parts[2] == "open") {
+                                try { Base64.decode(parts[3], Base64.NO_WRAP) } catch (_: Exception) { null }
+                            } else null
+                            if (!OpenSendCrypto.verify(OpenSendCrypto.acceptProof(openAuthKey, sessionId), proof)) {
+                                TransportDiag.log("TX: OPEN accept from $senderIp refused")
+                                socket.close()
+                                return
+                            }
+                            val openSealKey = session.openSealKey ?: run { socket.close(); return }
+                            val openGen = synchronized(session) {
+                                session.isPaused = false
+                                session.sendGeneration.incrementAndGet()
+                            }
+                            SendCodeActivity.dismiss(sessionId)
+                            launchAcceptedUpload(openSealKey, useV2 = true, preGen = openGen)
+                        } else {
+                            if (!performAcceptAuth2Challenge(context, socket, inputStream, senderIp)) { socket.close(); return }
+                            session.isPaused = false
+                            // Receiver appended "fgcm" ⇒ seal the bulk stream with FileSeal under the shared
+                            // pairing key (the trust gate above guarantees we hold it). Absent ⇒ plaintext,
+                            // unless we'd previously sealed for this peer (pin) → refuse the downgrade.
+                            // Both "fgcm" and "fgcm2" request an authenticated stream; "fgcm2" additionally
+                            // selects the v2 FileSeal (per-session key + session/file-bound AAD).
+                            val acceptFlags = parts.drop(2)
+                            val useV2: Boolean
+                            val fileKey = try {
+                                val key = TransferKeys.senderFileKey(context, senderIp, acceptFlags.contains("fgcm") || acceptFlags.contains("fgcm2"))
+                                // Gate v2 by the same TOFU pin the receiver enforces: a v2-pinned peer whose
+                                // ACCEPT stripped "fgcm2"→"fgcm" is a downgrade → throw, not seal v1 silently.
+                                useV2 = TransferKeys.senderUseFileV2(context, senderIp, acceptFlags.contains("fgcm2"))
+                                key
+                            } catch (e: DowngradeBlockedException) {
+                                TransportDiag.log("TX: $e — refusing plaintext stream")
+                                socket.close(); return
+                            }
+                            launchAcceptedUpload(fileKey, useV2)
                         }
                     }
                 }
@@ -302,6 +351,9 @@ object FileTransferServer {
                     val sessionId = parts[1]
                     val session = TransferDaemon.removeActiveSession(sessionId)
                     if (session != null && !session.isIncoming) {
+                        if (session.openAuthKey != null) {
+                            SendCodeActivity.dismiss(sessionId)
+                        }
                         session.isCancelled = true
                         // A decline can also arrive mid-stream (older receivers send it for a live
                         // cancel) — close the streaming socket like CANCEL_TRANSFER does, so a
@@ -320,6 +372,9 @@ object FileTransferServer {
                     val sessionId = parts[1]
                     val session = TransferDaemon.removeActiveSession(sessionId)
                     if (session != null) {
+                        if (!session.isIncoming && session.openAuthKey != null) {
+                            SendCodeActivity.dismiss(sessionId)
+                        }
                         session.isCancelled = true
                         // Close the live streaming socket (if any) so a send blocked on a dead-link
                         // write is interrupted now instead of hanging until the ~20 s TCP write timeout.
@@ -328,6 +383,11 @@ object FileTransferServer {
                     }
                 }
                 socket.close()
+                return
+            }
+
+            if (isOpenOffer) {
+                handleOpenOffer(context, socket, inputStream, batchHeader, senderIp)
                 return
             }
 
@@ -421,46 +481,151 @@ object FileTransferServer {
             outStream.flush()
             socket.close()
 
-            val requestIntent = Intent(context, TransferRequestActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                putExtra("SESSION_ID", sessionId)
-                putExtra("SENDER_NAME", senderName)
-                putExtra("TOTAL_FILES", totalFiles)
-            }
-
-            // App open → pop the accept/decline screen right away instead of burying the request
-            // in a notification. App backgrounded → raise a high-priority notification (with a
-            // full-screen intent so it can still surface on the lock screen). Background activity
-            // starts are restricted on API 29+, so only start directly when we are genuinely in
-            // the foreground; on any refusal, fall through to the notification.
-            if (AppForeground.isForeground) {
-                try {
-                    context.startActivity(requestIntent)
-                    return
-                } catch (_: Exception) {
-                    // fall through to the notification path below
-                }
-            }
-
-            val pendingRequest = PendingIntent.getActivity(context, sessionId.hashCode(), requestIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-
-            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val notification = NotificationCompat.Builder(context, NotificationChannels.TRANSFER_REQUEST)
-                .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(context.getString(R.string.transfer_incoming_title))
-                .setContentText(context.getString(R.string.transfer_incoming_text, senderName, totalFiles))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
-                .setContentIntent(pendingRequest)
-                .setFullScreenIntent(pendingRequest, true)
-                .setAutoCancel(true)
-                .build()
-
-            notificationManager.notify(sessionId.hashCode(), notification)
+            showIncomingOfferPrompt(context, sessionId, senderName, totalFiles, code = null)
         } catch (e: Exception) {
             // close() can itself throw (already-reset socket); swallow so the handler exits cleanly.
             runCatching { socket.close() }
         }
+    }
+
+    /** Rolling 10-minute OPEN1 offer limiter: max 3 per sender IP and 10 in total (in memory only). */
+    private object OpenOfferRateLimiter {
+        private const val WINDOW_MS = 10 * 60 * 1000L
+        private const val MAX_PER_IP = 3
+        private const val MAX_TOTAL = 10
+        private val entries = ArrayDeque<Pair<String, Long>>()
+
+        @Synchronized
+        fun tryAcquire(senderIp: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+            while (entries.isNotEmpty() && nowMs - entries.first().second > WINDOW_MS) {
+                entries.removeFirst()
+            }
+            if (entries.size >= MAX_TOTAL) return false
+            if (entries.count { it.first == senderIp } >= MAX_PER_IP) return false
+            entries.addLast(senderIp to nowMs)
+            return true
+        }
+    }
+
+    private fun handleOpenOffer(
+        context: Context,
+        socket: Socket,
+        inputStream: java.io.InputStream,
+        batchHeader: String,
+        senderIp: String,
+    ) {
+        if (senderIp.isEmpty()) { socket.close(); return }
+        // 2a: exact 5 pipe-delimited parts, fileCount >= 1, 32-byte commit.
+        val parts = batchHeader.split('|')
+        if (parts.size != 5) { socket.close(); return }
+        val sessionId = parts[1]
+        val senderName = parts[2]
+        val totalFiles = parts[3].toIntOrNull()
+        if (sessionId.isEmpty() || totalFiles == null || totalFiles < 1) { socket.close(); return }
+        val commit = try { Base64.decode(parts[4], Base64.NO_WRAP) } catch (_: Exception) { null }
+        if (commit == null || commit.size != 32) { socket.close(); return }
+
+        // 2b: discoverability gate.
+        if (!SecurityVault.isDiscoverable(context)) { socket.close(); return }
+
+        // 2c: rolling 10-minute rate limit (counted once 2a-2b pass).
+        if (!OpenOfferRateLimiter.tryAcquire(senderIp)) { socket.close(); return }
+
+        // 2d: sessionId must not already exist.
+        if (TransferDaemon.activeSessions.containsKey(sessionId)) { socket.close(); return }
+
+        socket.soTimeout = 10000
+        val manifestHeader = TransferUtils.readUntilNewline(inputStream)
+        if (!manifestHeader.startsWith("MANIFEST|")) { socket.close(); return }
+        val fileList = TransferUtils.parseManifestEntries(manifestHeader).toMutableList()
+
+        val kp = OpenSendCrypto.newKeyPair()
+        val myPub = OpenSendCrypto.encodePub(kp.public)
+        val outStream = socket.getOutputStream()
+        outStream.write("OPEN_KEY|${Base64.encodeToString(myPub, Base64.NO_WRAP)}\n".toByteArray(Charsets.UTF_8))
+        outStream.flush()
+
+        // Step 4: read OPEN_REVEAL within 10s, verify key + commitment, derive keys.
+        val revealLine = TransferUtils.readUntilNewline(inputStream)
+        if (!revealLine.startsWith("OPEN_REVEAL|")) { socket.close(); return }
+        val senderPubBytes = try { Base64.decode(revealLine.removePrefix("OPEN_REVEAL|"), Base64.NO_WRAP) } catch (_: Exception) { null }
+        val senderPub = senderPubBytes?.let { OpenSendCrypto.decodePub(it) } ?: run { socket.close(); return }
+        if (!OpenSendCrypto.verify(commit, OpenSendCrypto.commit(senderPubBytes))) { socket.close(); return }
+
+        val keys = OpenSendCrypto.derive(kp.private, senderPub, sessionId, senderPubBytes, myPub)
+        val newSession = TransferSession(
+            sessionId = sessionId,
+            senderName = senderName,
+            totalFiles = totalFiles,
+            manifest = fileList,
+            targetIp = senderIp,
+            isIncoming = true,
+            fileGcmNegotiated = true,
+            fileV2Negotiated = true,
+            openSealKey = keys.sealKey,
+            openAuthKey = keys.authKey,
+            openCode = keys.code,
+        )
+        if (!TransferDaemon.putActiveSessionIfAbsent(sessionId, newSession)) {
+            socket.close()
+            return
+        }
+        try {
+            outStream.write("OFFER_RECEIVED\n".toByteArray(Charsets.UTF_8))
+            outStream.flush()
+        } catch (e: Exception) {
+            TransferDaemon.removeActiveSession(sessionId)
+            throw e
+        }
+        runCatching { socket.close() }
+
+        showIncomingOfferPrompt(context, sessionId, senderName, totalFiles, code = keys.code)
+    }
+
+    private fun showIncomingOfferPrompt(
+        context: Context,
+        sessionId: String,
+        senderName: String,
+        totalFiles: Int,
+        code: String?,
+    ) {
+        val requestIntent = Intent(context, TransferRequestActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra("SESSION_ID", sessionId)
+            putExtra("SENDER_NAME", senderName)
+            putExtra("TOTAL_FILES", totalFiles)
+            if (code != null) putExtra(TransferRequestActivity.EXTRA_CODE, code)
+        }
+
+        // App open → pop the accept/decline screen right away instead of burying the request
+        // in a notification. App backgrounded → raise a high-priority notification (with a
+        // full-screen intent so it can still surface on the lock screen). Background activity
+        // starts are restricted on API 29+, so only start directly when we are genuinely in
+        // the foreground; on any refusal, fall through to the notification.
+        if (AppForeground.isForeground) {
+            try {
+                context.startActivity(requestIntent)
+                return
+            } catch (_: Exception) {
+                // fall through to the notification path below
+            }
+        }
+
+        val pendingRequest = PendingIntent.getActivity(context, sessionId.hashCode(), requestIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notification = NotificationCompat.Builder(context, NotificationChannels.TRANSFER_REQUEST)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(context.getString(R.string.transfer_incoming_title))
+            .setContentText(context.getString(R.string.transfer_incoming_text, senderName, totalFiles))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setContentIntent(pendingRequest)
+            .setFullScreenIntent(pendingRequest, true)
+            .setAutoCancel(true)
+            .build()
+
+        notificationManager.notify(sessionId.hashCode(), notification)
     }
 
     /**

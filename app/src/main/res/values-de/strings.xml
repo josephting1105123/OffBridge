@@ -270,6 +270,9 @@
     <string name="title_transaction_details">Transaktionsdetails</string>
     <string name="nav_send">Senden</string>
     <string name="nav_pairing">Kopplung</string>
+    <string name="open_send_code_title">Code prüfen</string>
+    <string name="open_send_code_message">Prüfen Sie, ob %1$s %2$s anzeigt, und nehmen Sie dort an.</string>
+    <string name="open_receive_code_message">Nur annehmen, wenn %1$s diesen Code anzeigt: %2$s</string>
     <string name="nav_clipboard">Zwischenablage</string>
     <string name="transfer_history_title">Übertragungsverlauf</string>
     <string name="format_to_device">An: %s</string>

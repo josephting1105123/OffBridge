@@ -65,12 +65,13 @@ data class FilePreviewUi(
     val bitmap: ImageBitmap? = null,
 )
 
-/** A paired, discoverable target device row. */
+/** A sendable, discoverable target device row. */
 data class SendDeviceUi(
     val ip: String,
     val name: String,
     val isWindows: Boolean,
     val isPaired: Boolean = true,
+    val canSend: Boolean = true,
 )
 
 /**

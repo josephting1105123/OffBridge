@@ -267,6 +267,9 @@
     <string name="title_transaction_details">トランザクションの詳細</string>
     <string name="nav_send">送信</string>
     <string name="nav_pairing">ペアリング</string>
+    <string name="open_send_code_title">コードを確認</string>
+    <string name="open_send_code_message">%1$s に %2$s が表示されていることを確認し、相手側で承認してください。</string>
+    <string name="open_receive_code_message">%1$s に次のコードが表示されている場合のみ承認してください: %2$s</string>
     <string name="nav_clipboard">クリップボード</string>
     <string name="transfer_history_title">転送履歴</string>
     <string name="format_to_device">宛先: %s</string>

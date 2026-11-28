@@ -270,6 +270,9 @@
     <string name="title_transaction_details">Detail Transaksi</string>
     <string name="nav_send">Kirim</string>
     <string name="nav_pairing">Pemasangan</string>
+    <string name="open_send_code_title">Periksa kode</string>
+    <string name="open_send_code_message">Pastikan %1$s menampilkan %2$s, lalu terima di sana.</string>
+    <string name="open_receive_code_message">Terima hanya jika %1$s menampilkan kode ini: %2$s</string>
     <string name="nav_clipboard">Papan Klip</string>
     <string name="transfer_history_title">Riwayat Transfer</string>
     <string name="format_to_device">Ke: %s</string>
