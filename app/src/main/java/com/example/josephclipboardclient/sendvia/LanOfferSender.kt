@@ -14,12 +14,17 @@ import com.EntropicSoftwareLab.ClipboardShare.TransferSession
 import com.EntropicSoftwareLab.ClipboardShare.TransferUtils
 import com.EntropicSoftwareLab.ClipboardShare.transport.OpenSendCrypto
 import com.EntropicSoftwareLab.ClipboardShare.ui.screens.SendDeviceUi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.net.Socket
 
 /** Outcome of a LAN offer batch: whether any target failed and the first target's session ID. */
 data class OfferBatchResult(val hasFailures: Boolean, val firstSessionId: String?)
 
 object LanOfferSender {
+
+    private const val OPEN_SEND_TTL_MS = 5 * 60 * 1000L + 30_000L
 
     /**
      * First target of the offer batch currently in flight, or null when idle. Process-level
@@ -86,7 +91,8 @@ object LanOfferSender {
         var hasFailures = false
         for ((sessionId, targetIp, targetName, session) in offers) {
             val peer = TransferDaemon.discoveredNodes[targetIp]
-            val isOpenAttempt = peer?.supportsOpenSend == true
+            // OPEN1 is for unpaired peers; paired peers keep OFFER/AUTH2/fgcm with resume.
+            val isOpenAttempt = peer?.supportsOpenSend == true && SecurityVault.getKeyForNode(appContext, targetIp) == null
 
             try {
                 // Bounded connect (mirrors DownloadEngine's resume path): the 2-arg Socket
@@ -148,6 +154,18 @@ object LanOfferSender {
                         }
                         if (awaitingAccept) {
                             SendCodeActivity.show(appContext, sessionId, targetName, keys.code)
+                            TransferDaemon.daemonScope.launch(Dispatchers.IO) {
+                                delay(OPEN_SEND_TTL_MS)
+                                val stillWaiting = synchronized(session) {
+                                    if (TransferDaemon.activeSessions[sessionId] === session && session.sendGeneration.get() == 0 && !session.isCancelled) {
+                                        session.isCancelled = true
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                if (stillWaiting) SendCodeActivity.cancelOpenSend(appContext, sessionId)
+                            }
                         }
                     } else {
                         val offerHeader = "OFFER|$sessionId|${TransferDaemon.customDeviceName}|${expandedItems.size}\n"

@@ -157,32 +157,7 @@ class SendCodeActivity : ComponentActivity() {
     }
 
     private fun cancelAndFinish(sid: String) {
-        val session = TransferDaemon.removeActiveSession(sid)
-        val targetIp = session?.targetIp
-        if (session != null) {
-            session.isCancelled = true
-            session.activeSendSocket?.let { s -> runCatching { s.close() } }
-            TransferHistoryManager.updateStatus(
-                applicationContext,
-                sid,
-                "cancelled",
-                session.currentFileIndex,
-                session.currentOffset,
-            )
-        } else {
-            TransferHistoryManager.updateStatus(applicationContext, sid, "cancelled")
-        }
-        cancelNotification(applicationContext, sid)
-        if (!targetIp.isNullOrEmpty()) {
-            TransferDaemon.daemonScope.launch(Dispatchers.IO) {
-                Net.sendBytes(
-                    targetIp,
-                    Ports.FILE_TRANSFER,
-                    "CANCEL_TRANSFER|$sid\n".toByteArray(Charsets.UTF_8),
-                    5000,
-                )
-            }
-        }
+        cancelOpenSend(this, sid)
         finish()
     }
 
@@ -196,6 +171,37 @@ class SendCodeActivity : ComponentActivity() {
         private val aliveActivities = HashMap<String, Int>()
         private val dismissedIds = MutableStateFlow<Set<String>>(emptySet())
         @Volatile private var appContextRef: Context? = null
+
+        fun cancelOpenSend(context: Context, sid: String) {
+            val appCtx = context.applicationContext
+            val session = TransferDaemon.removeActiveSession(sid)
+            val targetIp = session?.targetIp
+            if (session != null) {
+                session.isCancelled = true
+                session.activeSendSocket?.let { s -> runCatching { s.close() } }
+                TransferHistoryManager.updateStatus(
+                    appCtx,
+                    sid,
+                    "cancelled",
+                    session.currentFileIndex,
+                    session.currentOffset,
+                )
+            } else {
+                TransferHistoryManager.updateStatus(appCtx, sid, "cancelled")
+            }
+            cancelNotification(appCtx, sid)
+            if (!targetIp.isNullOrEmpty()) {
+                TransferDaemon.daemonScope.launch(Dispatchers.IO) {
+                    Net.sendBytes(
+                        targetIp,
+                        Ports.FILE_TRANSFER,
+                        "CANCEL_TRANSFER|$sid\n".toByteArray(Charsets.UTF_8),
+                        5000,
+                    )
+                }
+            }
+            dismiss(sid)
+        }
 
         fun show(context: Context, sessionId: String, deviceName: String, code: String) {
             val appCtx = context.applicationContext

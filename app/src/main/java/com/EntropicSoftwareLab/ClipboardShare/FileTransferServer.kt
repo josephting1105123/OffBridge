@@ -14,6 +14,7 @@ import com.EntropicSoftwareLab.ClipboardShare.transport.SocketConnection
 import com.EntropicSoftwareLab.ClipboardShare.transport.OffGridHandshake
 import com.EntropicSoftwareLab.ClipboardShare.transport.TransportDiag
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -313,6 +314,10 @@ object FileTransferServer {
                             }
                             val openSealKey = session.openSealKey ?: run { socket.close(); return }
                             val openGen = synchronized(session) {
+                                if (session.isCancelled) {
+                                    socket.close()
+                                    return
+                                }
                                 session.isPaused = false
                                 session.sendGeneration.incrementAndGet()
                             }
@@ -507,6 +512,8 @@ object FileTransferServer {
         }
     }
 
+    private const val OPEN_OFFER_TTL_MS = 5 * 60 * 1000L
+
     private fun handleOpenOffer(
         context: Context,
         socket: Socket,
@@ -538,6 +545,7 @@ object FileTransferServer {
         val manifestHeader = TransferUtils.readUntilNewline(inputStream)
         if (!manifestHeader.startsWith("MANIFEST|")) { socket.close(); return }
         val fileList = TransferUtils.parseManifestEntries(manifestHeader).toMutableList()
+        if (fileList.isEmpty() || fileList.any { it.second < 0L } || fileList.size != totalFiles) { socket.close(); return }
 
         val kp = OpenSendCrypto.newKeyPair()
         val myPub = OpenSendCrypto.encodePub(kp.public)
@@ -580,6 +588,24 @@ object FileTransferServer {
         runCatching { socket.close() }
 
         showIncomingOfferPrompt(context, sessionId, senderName, totalFiles, code = keys.code)
+        val appContext = context.applicationContext
+        TransferDaemon.daemonScope.launch(Dispatchers.IO) {
+            delay(OPEN_OFFER_TTL_MS)
+            val expired = synchronized(newSession) {
+                if (TransferDaemon.activeSessions[sessionId] === newSession && !newSession.acceptStarted) {
+                    newSession.acceptStarted = true
+                    true
+                } else {
+                    false
+                }
+            }
+            if (expired) {
+                DownloadEngine.declineOffer(appContext, sessionId)
+                runCatching {
+                    (appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(sessionId.hashCode())
+                }
+            }
+        }
     }
 
     private fun showIncomingOfferPrompt(
@@ -589,6 +615,29 @@ object FileTransferServer {
         totalFiles: Int,
         code: String?,
     ) {
+        val shown = TransferRequestActivity.shownSessionId
+        val shownSession = shown?.takeIf { it != sessionId }?.let { TransferDaemon.activeSessions[it] }
+        if (shown != null && shownSession != null && shownSession.isIncoming && !shownSession.acceptStarted) {
+            if (code != null) {
+                // OPEN1 newcomer never displaces a pending prompt (Windows parity): refuse it.
+                DownloadEngine.declineOffer(context, sessionId)
+                return
+            } else if (shownSession.openAuthKey != null) {
+                // A paired offer displaces a pending OPEN1 prompt; tell that sender it was declined.
+                val displaced = synchronized(shownSession) {
+                    if (!shownSession.acceptStarted) {
+                        shownSession.acceptStarted = true
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (displaced) {
+                    DownloadEngine.declineOffer(context, shown)
+                }
+            }
+        }
+
         val requestIntent = Intent(context, TransferRequestActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra("SESSION_ID", sessionId)

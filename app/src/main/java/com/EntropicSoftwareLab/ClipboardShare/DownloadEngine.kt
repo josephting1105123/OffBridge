@@ -518,7 +518,7 @@ object DownloadEngine {
                             publishFn(finalFile, TransferUtils::publishReceivedMedia)
                             promoteName
                         } else {
-                            TransferUtils.publishReceivedMedia(context, finalFile)
+                            TransferUtils.publishReceivedMedia(context, finalFile) ?: promoteName
                         }
                     }
                     TransferUtils.isLegacyScopedStorage() -> {

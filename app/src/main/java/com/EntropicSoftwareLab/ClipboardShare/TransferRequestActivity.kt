@@ -21,6 +21,7 @@ class TransferRequestActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_CODE = "OPEN_CODE"
+        @Volatile var shownSessionId: String? = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,6 +46,7 @@ class TransferRequestActivity : AppCompatActivity() {
             finish()
             return
         }
+        shownSessionId = sessionId
 
         // Hide progress layer, show request layer
         findViewById<View>(R.id.receivingProgressLayer).visibility = View.GONE
@@ -65,9 +67,12 @@ class TransferRequestActivity : AppCompatActivity() {
             } else {
                 Typeface.DEFAULT_BOLD
             }
-            val fullMsg = getString(R.string.open_receive_code_message, senderName, openCode)
+            val marker = "\uE000"
+            val safeSender = senderName.replace(marker, "")
+            val template = getString(R.string.open_receive_code_message, safeSender, marker)
+            val codeIndex = template.indexOf(marker)
+            val fullMsg = template.replace(marker, openCode)
             val spannable = SpannableString(fullMsg)
-            val codeIndex = fullMsg.lastIndexOf(openCode)
             if (codeIndex >= 0) {
                 spannable.setSpan(
                     object : MetricAffectingSpan() {
@@ -95,6 +100,10 @@ class TransferRequestActivity : AppCompatActivity() {
         notificationManager.cancel(sessionId.hashCode())
 
         btnAccept.setOnClickListener {
+            if (TransferDaemon.activeSessions[sessionId] == null) {
+                finish()
+                return@setOnClickListener
+            }
             DownloadEngine.acceptOffer(this, sessionId)
             val uiIntent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -109,5 +118,12 @@ class TransferRequestActivity : AppCompatActivity() {
             DownloadEngine.declineOffer(this, sessionId)
             finish()
         }
+    }
+
+    override fun onDestroy() {
+        if (shownSessionId == intent.getStringExtra("SESSION_ID")) {
+            shownSessionId = null
+        }
+        super.onDestroy()
     }
 }
