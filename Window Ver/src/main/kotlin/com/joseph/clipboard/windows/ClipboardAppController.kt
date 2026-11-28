@@ -102,6 +102,9 @@ private val ACCEPT_CHALLENGE_PREFIX = "ACCEPT_CHALLENGE|".toByteArray(Charsets.U
 // so a peer that sends a matching prefix and then streams forever can't grow the buffer without limit.
 private const val ACCEPT_NONCE_MAX_B64_BYTES = 128
 
+private const val OPEN_OFFER_TTL_MS = 5 * 60 * 1000L
+private const val OPEN_SEND_TTL_MS = OPEN_OFFER_TTL_MS + 30_000L
+
 data class OutgoingFileSession(
     val sessionId: String,
     val targetIp: String,
@@ -521,6 +524,14 @@ class ClipboardAppController {
                     _incomingFileOffer.update { if (it?.sessionId == sessionId && it.openAuthKey != null) null else it }
                 } else {
                     onRequestForeground?.invoke()
+                    scope.launch {
+                        delay(OPEN_OFFER_TTL_MS)
+                        val cur = _incomingFileOffer.value
+                        if (cur != null && cur.sessionId == sessionId && cur.openAuthKey != null &&
+                            activeIncomingFileSessions[sessionId] === cur) {
+                            declineIncomingFileTransferIf(sessionId)
+                        }
+                    }
                 }
             }
         },
@@ -1114,7 +1125,8 @@ class ClipboardAppController {
             }
             val peer = transferDaemon.getDiscoveredNodes().find { it.ip == targetIp }
                 ?: _discoveredDevices.value.find { it.ip == targetIp }
-            val useOpen = peer?.supportsOpenSend == true
+            // Paired peers stay on the paired flow so resume keeps working.
+            val useOpen = peer?.supportsOpenSend == true && SecurityVault.getAesKey(targetIp) == null
             val peerName = peer?.name?.takeIf { it.isNotBlank() } ?: targetIp
             val session = OutgoingFileSession(sessionId, targetIp, files)
             activeOutgoingFileSessions[sessionId] = session
@@ -1225,6 +1237,12 @@ class ClipboardAppController {
                                 _transferHistory.value.find { it.sessionId == sessionId }?.status != "pending"
                             ) {
                                 _outgoingCodePrompt.update { list -> list.filterNot { it.sessionId == sessionId } }
+                            }
+                            scope.launch {
+                                delay(OPEN_SEND_TTL_MS)
+                                val waiting = activeOutgoingFileSessions[sessionId]?.openAuthKey != null &&
+                                    _transferHistory.value.find { it.sessionId == sessionId }?.status == "pending"
+                                if (waiting) cancelTransfer(sessionId)
                             }
                         }
                     } else {
@@ -1405,7 +1423,11 @@ class ClipboardAppController {
 
     fun acceptIncomingFileTransfer(sessionId: String) {
         val session = activeIncomingFileSessions[sessionId] ?: return
-        _incomingFileOffer.value = null
+        if (session.openAuthKey != null) {
+            if (!_incomingFileOffer.compareAndSet(session, null)) return
+        } else {
+            _incomingFileOffer.value = null
+        }
         if (session.pin != null) {
             _navigateToTransferSession.value = sessionId
             acceptQuickShare(session)
@@ -1901,18 +1923,29 @@ class ClipboardAppController {
     }
 
     fun declineIncomingFileTransfer() {
-        val session = _incomingFileOffer.value
-        _incomingFileOffer.value = null
+        declineIncomingOffer(onlySessionId = null)
+    }
 
-        // Send DECLINE_OFFER back to the sender so their UI updates from "pending" to "declined"
-        if (session?.pin != null) {
-            declineQuickShare(session.sessionId)
-        } else if (session != null) {
-            // Declined: the offer will never be accepted, so drop the retained session.
-            activeIncomingFileSessions.remove(session.sessionId)
-            scope.launch(Dispatchers.IO) {
-                Net.sendString(session.senderIp, Ports.FILE_TRANSFER, "DECLINE_OFFER|${session.sessionId}\n")
+    private fun declineIncomingFileTransferIf(sessionId: String) {
+        declineIncomingOffer(onlySessionId = sessionId)
+    }
+
+    private fun declineIncomingOffer(onlySessionId: String?) {
+        while (true) {
+            val session = _incomingFileOffer.value ?: return
+            if (onlySessionId != null && session.sessionId != onlySessionId) return
+            if (!_incomingFileOffer.compareAndSet(session, null)) continue
+            // Send DECLINE_OFFER back to the sender so their UI updates from "pending" to "declined"
+            if (session.pin != null) {
+                declineQuickShare(session.sessionId)
+            } else {
+                // Declined: the offer will never be accepted, so drop the retained session.
+                activeIncomingFileSessions.remove(session.sessionId)
+                scope.launch(Dispatchers.IO) {
+                    Net.sendString(session.senderIp, Ports.FILE_TRANSFER, "DECLINE_OFFER|${session.sessionId}\n")
+                }
             }
+            return
         }
     }
 
