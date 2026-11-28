@@ -320,22 +320,14 @@ object DownloadEngine {
                             // disk) from being mistaken for a re-drive and silently discarded.
                             doc.delete()
                         } else {
-                            var promoteName = if (finalName in safTreeNames)
-                                TransferUtils.dedupeName(emptyList(), finalName, safTreeNames) else finalName
-                            // renameTo can fail on a collision the stream-start listing can't see
-                            // (a file created in the folder since then) — advance to the next
-                            // "name (N)" rather than silently stranding fully received bytes in
-                            // the .part with the session still reported completed.
-                            var renamed = false
-                            for (attempt in 0 until 4) {
-                                if (doc.renameTo(promoteName)) { renamed = true; break }
-                                safTreeNames.add(promoteName)
-                                promoteName = TransferUtils.dedupeName(emptyList(), finalName, safTreeNames)
-                            }
-                            if (renamed) {
-                                safTreeNames.add(promoteName)
-                                if (promoteName != finalName) recordLocalName(context, session, i, promoteName)
-                            } else {
+                            val promoteName = promoteAndRoute(
+                                context,
+                                PartSource.SafDoc(doc, safTreeNames) { promoted ->
+                                    if (promoted != finalName) recordLocalName(context, session, i, promoted)
+                                },
+                                finalName,
+                            )
+                            if (promoteName == null) {
                                 // Exhausted the rename attempts: the bytes stay in the .part. Log so a
                                 // "received but missing" report is diagnosable rather than silent.
                                 TransportDiag.log("RX: promote failed for $finalName — left as .part")
@@ -352,41 +344,21 @@ object DownloadEngine {
                             // disk) from being mistaken for a re-drive and silently discarded.
                             pf.delete()
                         } else {
-                            var promoteName = if (existsAlready)
-                                TransferUtils.dedupeName(listOfNotNull(parentDir), finalName) else finalName
-                            var finalFile = java.io.File(parentDir, promoteName)
-                            // renameTo can fail on a same-name file exists() can't see (on API 30+
-                            // public Download, other apps' files are invisible to java.io probes but
-                            // FUSE refuses to replace them) — advance to the next "name (N)" rather
-                            // than silently stranding the received bytes in the .part.
-                            var renamed = false
-                            val tried = HashSet<String>()
-                            for (attempt in 0 until 4) {
-                                if (pf.renameTo(finalFile)) { renamed = true; break }
-                                tried.add(promoteName)
-                                promoteName = TransferUtils.dedupeName(listOfNotNull(parentDir), finalName, tried)
-                                finalFile = java.io.File(parentDir, promoteName)
-                            }
-                            if (renamed) {
-                                if (promoteName != finalName) recordLocalName(context, session, i, promoteName)
-                                if (routeToGallery) {
-                                    // Images/videos move on into Pictures|Movies/"OffBridge" so
-                                    // gallery apps actually list them (scanning them inside Download
-                                    // never surfaces them in a gallery's photo view).
-                                    publishPromotedFileAsync(context, session, i, finalFile, TransferUtils::publishReceivedMedia)
-                                } else if (TransferUtils.isLegacyScopedStorage()) {
-                                    // API 29 staged this file app-privately (raw public-Download writes
-                                    // EACCES there) — copy it out to the public Downloads collection via
-                                    // MediaStore so the user can actually see it.
-                                    publishPromotedFileAsync(context, session, i, finalFile, TransferUtils::publishToPublicDownloads)
-                                } else {
-                                    // Stays in Download — a non-media file, or media the user routed to
-                                    // "Same as files" with no custom folder. Just index it in place so file
-                                    // browsers/galleries that read Download can find it; no move, so the leaf
-                                    // name is unchanged and history stays valid.
-                                    TransferUtils.indexForGallery(context, finalFile)
-                                }
-                            } else {
+                            val promoteName = promoteAndRoute(
+                                context,
+                                PartSource.StagedFile(
+                                    file = pf,
+                                    routeToGallery = routeToGallery,
+                                    onPromoted = { promoted ->
+                                        if (promoted != finalName) recordLocalName(context, session, i, promoted)
+                                    },
+                                    publishFn = { finalFile, publish ->
+                                        publishPromotedFileAsync(context, session, i, finalFile, publish)
+                                    },
+                                ),
+                                finalName,
+                            )
+                            if (promoteName == null) {
                                 // Exhausted the rename attempts: the bytes stay in the .part. Log so a
                                 // "received but missing" report is diagnosable rather than silent.
                                 TransportDiag.log("RX: promote failed for $finalName — left as .part")
@@ -449,6 +421,217 @@ object DownloadEngine {
     private fun recordLocalName(context: Context, session: TransferSession, index: Int, name: String) {
         session.localFileNames[index] = name
         TransferHistoryManager.updateFileNames(context, session.sessionId, session.localFileNames)
+    }
+
+    /**
+     * Source of a completed ".part" sidecar ready to be promoted to its final destination.
+     * [SafDoc] and [StagedFile] back the LAN/off-grid receive loop (whose sidecar already sits in
+     * the resolved destination); [ExternalPartFile] backs callers such as Quick Share that stage into
+     * an app-private cache `.part` and resolve `save_location_uri` / `save_media_to` on commit.
+     */
+    internal sealed class PartSource {
+        class SafDoc(
+            val doc: DocumentFile,
+            val safTreeNames: MutableSet<String>,
+            val onPromoted: (String) -> Unit = {},
+        ) : PartSource()
+
+        class StagedFile(
+            val file: java.io.File,
+            val routeToGallery: Boolean,
+            val onPromoted: (String) -> Unit = {},
+            val publishFn: ((java.io.File, (Context, java.io.File) -> String?) -> Unit)? = null,
+        ) : PartSource()
+
+        class ExternalPartFile(val file: java.io.File) : PartSource()
+    }
+
+    /** Convenience overload for callers holding an app-private `.part` [java.io.File]. */
+    internal fun promoteAndRoute(context: Context, partSource: java.io.File, finalName: String): String? =
+        promoteAndRoute(context, PartSource.ExternalPartFile(partSource), finalName)
+
+    /**
+     * Promotes a completed `.part` sidecar to [finalName] (or a deduped `"name (N)"` on collision —
+     * never overwriting an existing file) and routes it to the user's configured destination
+     * (custom SAF folder, gallery Pictures/Movies collection, or Downloads). Returns the promoted
+     * leaf name, or null if promotion failed.
+     */
+    internal fun promoteAndRoute(context: Context, partSource: PartSource, finalName: String): String? {
+        return when (partSource) {
+            is PartSource.SafDoc -> {
+                val doc = partSource.doc
+                val safTreeNames = partSource.safTreeNames
+                var promoteName = if (finalName in safTreeNames)
+                    TransferUtils.dedupeName(emptyList(), finalName, safTreeNames) else finalName
+                // renameTo can fail on a collision the stream-start listing can't see
+                // (a file created in the folder since then) — advance to the next
+                // "name (N)" rather than silently stranding fully received bytes in
+                // the .part with the session still reported completed.
+                var renamed = false
+                for (attempt in 0 until 4) {
+                    if (doc.renameTo(promoteName)) { renamed = true; break }
+                    safTreeNames.add(promoteName)
+                    promoteName = TransferUtils.dedupeName(emptyList(), finalName, safTreeNames)
+                }
+                if (renamed) {
+                    safTreeNames.add(promoteName)
+                    partSource.onPromoted(promoteName)
+                    promoteName
+                } else {
+                    null
+                }
+            }
+
+            is PartSource.StagedFile -> {
+                val pf = partSource.file
+                val parentDir = pf.parentFile
+                val existsAlready = java.io.File(parentDir, finalName).exists()
+                var promoteName = if (existsAlready)
+                    TransferUtils.dedupeName(listOfNotNull(parentDir), finalName) else finalName
+                var finalFile = java.io.File(parentDir, promoteName)
+                // renameTo can fail on a same-name file exists() can't see (on API 30+
+                // public Download, other apps' files are invisible to java.io probes but
+                // FUSE refuses to replace them) — advance to the next "name (N)" rather
+                // than silently stranding the received bytes in the .part.
+                var renamed = false
+                val tried = HashSet<String>()
+                for (attempt in 0 until 4) {
+                    if (pf.renameTo(finalFile)) { renamed = true; break }
+                    tried.add(promoteName)
+                    promoteName = TransferUtils.dedupeName(listOfNotNull(parentDir), finalName, tried)
+                    finalFile = java.io.File(parentDir, promoteName)
+                }
+                if (!renamed) return null
+                partSource.onPromoted(promoteName)
+                val publishFn = partSource.publishFn
+                when {
+                    partSource.routeToGallery -> {
+                        // Images/videos move on into Pictures|Movies/"OffBridge" so
+                        // gallery apps actually list them (scanning them inside Download
+                        // never surfaces them in a gallery's photo view).
+                        if (publishFn != null) {
+                            publishFn(finalFile, TransferUtils::publishReceivedMedia)
+                            promoteName
+                        } else {
+                            TransferUtils.publishReceivedMedia(context, finalFile)
+                        }
+                    }
+                    TransferUtils.isLegacyScopedStorage() -> {
+                        // API 29 staged this file app-privately (raw public-Download writes
+                        // EACCES there) — copy it out to the public Downloads collection via
+                        // MediaStore so the user can actually see it.
+                        if (publishFn != null) {
+                            publishFn(finalFile, TransferUtils::publishToPublicDownloads)
+                            promoteName
+                        } else {
+                            TransferUtils.publishToPublicDownloads(context, finalFile) ?: promoteName
+                        }
+                    }
+                    else -> {
+                        // Stays in Download — a non-media file, or media the user routed to
+                        // "Same as files" with no custom folder. Just index it in place so file
+                        // browsers/galleries that read Download can find it; no move, so the leaf
+                        // name is unchanged and history stays valid.
+                        TransferUtils.indexForGallery(context, finalFile)
+                        promoteName
+                    }
+                }
+            }
+
+            is PartSource.ExternalPartFile -> {
+                val src = partSource.file
+                if (!src.isFile) return null
+                val cleanName = TransferUtils.sanitizeIncomingFileName(finalName)
+                val prefs = context.getSharedPreferences(FILE_BRIDGE_PREFS, Context.MODE_PRIVATE)
+                val saveLocationUriString = prefs.getString("save_location_uri", null)
+                val saveDir = if (saveLocationUriString != null) {
+                    runCatching { DocumentFile.fromTreeUri(context, Uri.parse(saveLocationUriString)) }.getOrNull()
+                } else {
+                    null
+                }
+                val saveMediaTo = prefs.getString("save_media_to", TransferUtils.SAVE_MEDIA_GALLERY)
+                    ?: TransferUtils.SAVE_MEDIA_GALLERY
+                val routeToGallery = TransferUtils.routeMediaToGallery(cleanName, saveMediaTo)
+                val saveTree = if (routeToGallery) null else saveDir
+
+                val stagingDir = TransferUtils.receiveStagingDir(context)
+                val reservedNonSaf = HashSet<String>()
+                try { stagingDir.list()?.let { reservedNonSaf.addAll(it) } } catch (_: Exception) {}
+                for (cat in arrayOf(TransferUtils.MediaCategory.IMAGE, TransferUtils.MediaCategory.VIDEO)) {
+                    for (dir in TransferUtils.publicMediaDirs(cat)) {
+                        try { dir.list()?.let { reservedNonSaf.addAll(it) } } catch (_: Exception) {}
+                    }
+                }
+                for (other in TransferDaemon.activeSessions.values) {
+                    if (!other.isIncoming) continue
+                    try {
+                        for (idx in 0 until other.localFileNames.size) {
+                            other.localFileNames.getOrNull(idx)?.let { reservedNonSaf.add(it) }
+                        }
+                    } catch (_: Exception) {}
+                }
+
+                if (saveTree != null && saveTree.canWrite()) {
+                    val safTreeNames: HashSet<String> = try {
+                        saveTree.listFiles().mapNotNullTo(HashSet()) { it.name }
+                    } catch (_: Exception) { HashSet() }
+                    val reservedSaf = HashSet(safTreeNames).apply { addAll(reservedNonSaf) }
+                    val targetName = TransferUtils.dedupeName(
+                        emptyList(), cleanName, reservedSaf, reservePartSidecars = true
+                    )
+                    val tempPartName = "qs-${java.util.UUID.randomUUID()}.part"
+                    val doc = saveTree.createFile("*/*", tempPartName) ?: return null
+                    try {
+                        val out = context.contentResolver.openOutputStream(doc.uri, "w") ?: run {
+                            runCatching { doc.delete() }
+                            return null
+                        }
+                        out.use { stream ->
+                            src.inputStream().use { it.copyTo(stream, TRANSFER_BUFFER_SIZE) }
+                        }
+                    } catch (_: Exception) {
+                        runCatching { doc.delete() }
+                        return null
+                    }
+                    val promoted = promoteAndRoute(context, PartSource.SafDoc(doc, safTreeNames), targetName)
+                    if (promoted == null) {
+                        runCatching { doc.delete() }
+                        return null
+                    }
+                    src.delete()
+                    promoted
+                } else {
+                    if (!stagingDir.isDirectory && !stagingDir.mkdirs()) return null
+                    val targetName = TransferUtils.dedupeName(
+                        emptyList(), cleanName, reservedNonSaf, reservePartSidecars = true
+                    )
+                    val stagedPart = java.io.File(stagingDir, "qs-${java.util.UUID.randomUUID()}.part")
+                    if (!src.renameTo(stagedPart)) {
+                        try {
+                            src.inputStream().use { input ->
+                                java.io.FileOutputStream(stagedPart).use { output ->
+                                    input.copyTo(output, TRANSFER_BUFFER_SIZE)
+                                }
+                            }
+                            src.delete()
+                        } catch (_: Exception) {
+                            runCatching { stagedPart.delete() }
+                            return null
+                        }
+                    }
+                    val promoted = promoteAndRoute(
+                        context,
+                        PartSource.StagedFile(file = stagedPart, routeToGallery = routeToGallery),
+                        targetName,
+                    )
+                    if (promoted == null) {
+                        runCatching { stagedPart.delete() }
+                        return null
+                    }
+                    promoted
+                }
+            }
+        }
     }
 
     /** Bounds concurrent MediaStore publish copies. On API 29 EVERY non-SAF receive publishes

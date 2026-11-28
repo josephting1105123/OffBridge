@@ -9,6 +9,15 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import com.EntropicSoftwareLab.ClipboardShare.quickshare.AndroidQuickShareSink
+import com.EntropicSoftwareLab.ClipboardShare.quickshare.QuickShareConnection
+import com.EntropicSoftwareLab.ClipboardShare.quickshare.QuickShareListener
+import com.EntropicSoftwareLab.ClipboardShare.quickshare.QuickShareNsdAdvertiser
+import com.EntropicSoftwareLab.ClipboardShare.quickshare.QuickShareOffer
+import com.EntropicSoftwareLab.ClipboardShare.quickshare.QuickShareOutcome
+import com.EntropicSoftwareLab.ClipboardShare.quickshare.QuickShareProgress
+import com.EntropicSoftwareLab.ClipboardShare.quickshare.QuickShareReceiver
+import com.EntropicSoftwareLab.ClipboardShare.quickshare.QuickShareRequestActivity
 import com.EntropicSoftwareLab.ClipboardShare.transport.DowngradePolicy
 import com.EntropicSoftwareLab.ClipboardShare.transport.FileSeal
 import com.EntropicSoftwareLab.ClipboardShare.transport.SessionCrypto
@@ -93,6 +102,8 @@ object TransferDaemon {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var quickShareReceiver: QuickShareReceiver? = null
+    private var quickShareAdvertiser: QuickShareNsdAdvertiser? = null
 
 
     fun start(context: Context) {
@@ -221,6 +232,50 @@ object TransferDaemon {
               }
             }
         }
+
+        try {
+            val appCtx = context.applicationContext
+            AndroidQuickShareSink.clearOrphanParts(appCtx)
+            val receiver = QuickShareReceiver(
+                listener = object : QuickShareListener {
+                    override fun onOffer(connection: QuickShareConnection, offer: QuickShareOffer) {
+                        QuickShareRequestActivity.presentOffer(appCtx, connection, offer)
+                    }
+
+                    override fun onProgress(connection: QuickShareConnection, progress: QuickShareProgress) {}
+
+                    override fun onFinished(connection: QuickShareConnection, outcome: QuickShareOutcome) {
+                        QuickShareRequestActivity.onConnectionFinished(appCtx, connection.sessionId)
+                        when (outcome) {
+                            is QuickShareOutcome.Completed ->
+                                TransportDiag.log("QuickShare: transfer completed (${connection.sessionId})")
+                            is QuickShareOutcome.Failed ->
+                                TransportDiag.log("QuickShare: connection ended: ${outcome.reason}")
+                            else -> Unit
+                        }
+                    }
+                },
+                sinkFactory = { AndroidQuickShareSink(appCtx) },
+                requestedPort = Ports.QUICK_SHARE,
+                isDiscoverable = { SecurityVault.isDiscoverable(appCtx) },
+                usableSpaceBytes = { appCtx.cacheDir.usableSpace },
+            )
+            quickShareReceiver = receiver
+            receiver.start()
+            if (receiver.isAlive) {
+                val advertiser = QuickShareNsdAdvertiser(
+                    context = appCtx,
+                    port = receiver.port ?: Ports.QUICK_SHARE,
+                    onDiscoverableChanged = { discoverable ->
+                        if (!discoverable) receiver.closeOpenConnections()
+                    },
+                )
+                quickShareAdvertiser = advertiser
+                advertiser.start()
+            }
+        } catch (e: Exception) {
+            TransportDiag.log("QuickShare: failed to start: ${e.message}")
+        }
     }
 
     /**
@@ -235,6 +290,18 @@ object TransferDaemon {
     fun stop() {
         if (!isRunning) return
         isRunning = false
+        try {
+            quickShareAdvertiser?.stop()
+        } catch (e: Exception) {
+            TransportDiag.log("QuickShare: advertiser stop failed: ${e.message}")
+        }
+        quickShareAdvertiser = null
+        try {
+            quickShareReceiver?.stop()
+        } catch (e: Exception) {
+            TransportDiag.log("QuickShare: receiver stop failed: ${e.message}")
+        }
+        quickShareReceiver = null
         try { daemonScope.cancel() } catch (_: Exception) {}
         releaseLocks()
     }

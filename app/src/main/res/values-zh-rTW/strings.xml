@@ -363,6 +363,9 @@
     <string name="receive_nfc_unavailable_device">此裝置不支援 NFC</string>
     <string name="receive_open_camera">開啟相機</string>
     <string name="receive_scan_qr">掃描 QR 碼</string>
+    <string name="qs_request_title">Quick Share</string>
+    <string name="qs_request_message">%1$s 想要傳送 %2$d 個檔案給您。</string>
+    <string name="qs_pin">PIN 碼 %1$s</string>
     <string name="receive_title">接收檔案</string>
     <string name="send_to_devices_title">傳送至裝置</string>
     <string name="send_via_connected_devices">已連接裝置</string>

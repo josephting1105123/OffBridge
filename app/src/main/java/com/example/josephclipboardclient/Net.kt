@@ -21,6 +21,7 @@ object Ports {
     const val CLIPBOARD = 65432      // TCP clipboard sync
     const val FILE_TRANSFER = 65433  // TCP file transfer / control
     const val PAIRING = 65435        // TCP pairing
+    const val QUICK_SHARE = 65436    // TCP Quick Share receive
 }
 
 /** Longest line accepted on the pairing port. Real lines (a base64 P-256 key, a sealed confirmation,
