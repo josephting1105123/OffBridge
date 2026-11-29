@@ -1,5 +1,5 @@
 #define MyAppName "OffBridge"
-#define MyAppVersion "3.7.12"
+#define MyAppVersion "3.7.13"
 #define MyAppPublisher "EntropicSoftwareLab"
 #define MyAppExeName "OffBridge.exe"
 

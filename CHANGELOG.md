@@ -4,6 +4,25 @@ Notable changes leading into the **3.0** releases (Android `3.0.2` / Windows `3.
 
 ---
 
+## 3.7.13 — Windows (send files without pairing, receive from Quick Share)
+
+### Added
+- **Send files to a nearby device without pairing first.** Pick a device on the same network and
+  both screens show the same 4-digit code. The receiver checks it and taps Accept, and the files go
+  across encrypted with a key made for that one transfer. Pairing is now only needed for clipboard
+  sync. Devices you have already paired keep the old flow, so an interrupted transfer with them can
+  still resume. Older OffBridge versions also keep the old flow.
+- **Receive files from any Android phone's Quick Share sheet**, without OffBridge on the phone.
+  Your PC shows up as a Quick Share target while OffBridge is running. A prompt shows a 4-digit
+  PIN to compare with the phone, and nothing is saved until you accept. Turn it off with
+  "Visible to Quick Share" in Settings. The installer opens TCP 65436 and UDP 5353 for it.
+
+### Fixed / hardened
+- An offer from an unpaired device never pushes aside a prompt that is already on screen, and
+  several sends at once each get their own code prompt.
+- Offers that go unanswered expire after five minutes on both ends, instead of waiting forever.
+- Offers whose file list doesn't match what they announced are refused.
+
 ## 3.7.12 — Windows (window size, prompts above dialogs, received-file safety)
 
 ### Fixed
