@@ -43,11 +43,11 @@ window.CS_CONFIG = {
     label: "Download for Windows",
     os: "Windows",
     fileType: "Installer (.exe)",
-    version: "3.7.12",
-    size: "81 MB",
+    version: "3.7.13",
+    size: "83 MB",
     // Direct release asset — downloads instantly, hosted free on GitHub.
     url: "https://github.com/josephting1105123/OffBridge/releases/latest/download/OffBridgeSetup.exe",
-    sha256: "1f24afe4fd7ad3abb5ada23ea55038a3ad00b7e27018f63baa841f0507a040fb",
+    sha256: "a2e3d23763d083b78d6fd894ec2688098333865f42d824400865a16e8de0793f",
     note: "Windows 10/11 (64-bit). Bundled runtime — no Java needed.",
   },
 
